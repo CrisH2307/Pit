@@ -1,0 +1,4 @@
+{"name":"restrict-updates","target":"branch","enforcement":"active",
+ "conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}},
+ "rules":[{"type":"update"}],
+ "bypass_actors":[{"actor_id":6366584,"actor_type":"Integration","bypass_mode":"always"}]}
