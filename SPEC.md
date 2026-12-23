@@ -1,0 +1,495 @@
+# Pit: Build Specification v1.1
+
+Owner: CrisH2307. Status: ready for planning. Target: 14 working days.
+
+**Changes in v1.1:** early warnings on issues that block at queue time, Slack notifications, two-level AI, scaling plan, design patterns. The web page moved out of the MVP.
+
+## 1. What we are building
+
+**One sentence:** a GitHub App and merge queue that checks whether pull requests meet their approved requirements, alone and together, and merges only the exact commit it tested.
+
+**The problem it solves**
+
+- PR A adds "users can delete their account". Its tests pass.
+- PR B adds "invoices are kept for 7 years". Its tests pass.
+- Merged together, deleting an account also deletes its invoices. Git reports no conflict, but a requirement is broken.
+
+**What makes it different**
+
+1. Requirements are approved when the issue is created, before code exists. They are not guessed from the finished code.
+2. A new issue is compared with the requirements already active in `main`, so conflicts are flagged before anyone writes code.
+3. Waiting PRs are checked against each other's requirements.
+4. Requirements stay active after merging, so every later PR must respect them.
+
+**Goals**
+
+- G1. `main` only ever moves to a commit that passed every required check.
+- G2. Every issue and PR gets one clear comment with cautions and evidence-based scores.
+- G3. Every decision can be explained from the database alone.
+- G4. CI minutes and AI tokens per merged PR are measured and kept low.
+- G5. People hear about decisions that need them in Slack, without noise.
+- G6. Failed work returns with a handover note that a person or agent can act on.
+
+**Non-goals for v1:** proving code is correct, writing fixes, several repositories, running code from strangers, testing several candidates in parallel, squash or rebase merges, cloud hosting, a web page, email, Redis, sharding, a CDN, architecture rules.
+
+## 2. Architecture
+
+```
+GitHub --webhooks--> engine (Go) <------> Postgres
+                       |   |
+                       |   +--> analyzer (Python)  extracts clauses, suggests clashes
+                       +------> runner (Go)        runs PR code in containers
+                       +------> Slack              one-way notifications
+```
+
+| Part | Language | Quality attribute it serves | Allowed to do |
+|---|---|---|---|
+| engine | Go | Safe concurrency, race detector, single binary | The only writer to Postgres and GitHub |
+| runner | Go | Isolation | Holds Docker access, never holds GitHub credentials |
+| analyzer | Python | Best parsing and AI libraries | Stateless. No database or GitHub access |
+| Postgres | SQL | Strong consistency, durability | One store for state, jobs, cache and audit |
+
+TypeScript is used by the demo app, and by the web page after the MVP.
+
+**Why no Redis or Kafka:** a second store could disagree with the first. At this size Postgres handles the queue, and job changes share a transaction with state changes.
+
+**Consistency over availability:** if GitHub or Postgres is unreachable, merging stops. Waiting is acceptable. A wrong merge is not.
+
+## 3. Consistency rules
+
+These rules must never be broken.
+
+- **R1.** `main` moves only to a SHA with a complete passing run.
+- **R2.** Every result stores the inputs it used: head SHA, base SHA, requirement revisions, check suite version, policy version. If any input changed, the result is history and cannot authorise a merge.
+- **R3.** `fail`, `error`, `flaky`, `unknown` and `not_run` never count as `pass`.
+- **R4.** Each repository has at most one open landing.
+- **R5.** AI output can raise a caution or suggest a scenario. It can never approve a merge.
+
+### 3.1 Receiving events
+
+1. Verify the webhook signature.
+2. In one transaction, save the delivery (unique on `X-GitHub-Delivery`) and request a refresh job.
+3. Return 202 within 1 second. GitHub marks a delivery failed after 10 seconds and does not retry it.
+4. The job fetches current state from GitHub. The payload is only a hint, so duplicates and wrong order do no harm.
+5. A reconciler compares GitHub with the database at startup and every 60 seconds, which repairs lost events.
+
+If an event arrives while a refresh is running, the refresh must run again. Use `wanted_rev` and `done_rev` counters per object.
+
+### 3.2 Jobs
+
+- Claim with `FOR UPDATE SKIP LOCKED`, a lease based on database time, and a fencing token that grows on each claim.
+- A job can only complete with its current token, so a slow old worker cannot overwrite a newer result.
+- Delivery is at least once. Every handler must be idempotent.
+
+### 3.3 Landing
+
+Do not use the pull request merge endpoint. It can check the PR head but not the base, so it could create a combination nobody tested.
+
+1. Build merge commits (`--no-ff`) for each PR on top of current `main`. Push to `pit/candidate/<id>`.
+2. Run the full required suite on that exact SHA.
+3. Fetch `main`, PR heads, PR states and requirement text again.
+4. In one transaction: lock the repository row, recheck all inputs, check that no member has an open early warning, insert a `land_intent`.
+5. Update `main` to the tested SHA using the update-reference API with `force=false`. GitHub rejects this if it is not a fast-forward.
+6. Read `main` back. Record the landing and activate its requirements in one transaction.
+
+| Event | Response |
+|---|---|
+| `main` moved during testing | Discard the candidate and rebuild |
+| PR or requirement changed before step 4 | Discard the candidate and rebuild |
+| A new early warning opened before step 4 | Discard the candidate, take that PR out of the queue, notify |
+| PR changed after step 4 | Land the tested head. Comment that newer commits are not included |
+| Crash or timeout at step 5 | On restart read `main`, then finish or safely retry the same SHA |
+| `main` was forced backwards | Pause the queue and ask a maintainer |
+
+A repository ruleset lets only the App update `main` and blocks force pushes.
+
+## 4. Requirements
+
+An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remain readable for 7 years after creation`.
+
+1. The analyzer drafts clauses and lists what is unclear: actor, trigger, outcome, limits, example.
+2. The bot asks specific questions, such as "Should invoices survive account deletion?"
+3. A maintainer approves with `/pit approve <revision-hash>`. The hash prevents approving text that changed after it was read.
+4. Editing the issue creates a new unapproved revision and pauses linked PRs.
+5. A PR links with `Requirement: #12`. Without an approved requirement it cannot enter the queue.
+6. After landing, clauses stay active until a maintainer retires them.
+
+Each clause has zero or more **checks**: HTTP steps and assertions written as data and stored outside the demo repository. Clauses without a check are shown as "not checked".
+
+### 4.1 Early warnings: warn first, block at the end
+
+When an issue is created or edited, compare its drafted clauses with every active clause and every approved clause that has not landed yet.
+
+1. Find candidates by shared entities, using the same inverted index as section 6.2.
+2. Ask the analyzer whether each candidate pair conflicts. It must quote both clauses.
+3. Save a `warning` and show it in the issue comment. Nothing is blocked yet.
+4. Every PR linked to that issue shows the open warning from the moment it is opened.
+5. `/pit queue` is refused while a warning is open. The landing transaction checks again (section 3.3).
+
+```
+OPEN --> RESOLVED    one of the two requirements was revised and no longer conflicts
+     --> DISMISSED   a maintainer used /pit dismiss <warning-id> <reason>
+     --> REPLACED    a clause changed, so the comparison ran again
+```
+
+| Stage | Effect of an open warning |
+|---|---|
+| Issue created | Warn only |
+| Requirement approved | Allowed, the warning stays open |
+| PR opened and checked alone | Allowed, the warning is shown |
+| PR ready to ship (`/pit queue`) | **Blocked until a maintainer resolves it** |
+
+Why block at queue entry and not only at landing: a blocked PR would otherwise waste container minutes. A passing AI scenario does not close a warning, because of rule R5.
+
+**Limits.** The bot sees an issue only after it is posted. A detector like this misses real conflicts, so the queue checks in section 6.2 stay as the second net. A new repository has no active clauses, so a maintainer seeds a baseline with issues labelled `baseline`.
+
+## 5. Scoring
+
+Four separate scores and no total. A total would let high importance hide high hazard. Scores inform people and order work. Only checks and holds decide merges.
+
+| Score | Rule | Shown as |
+|---|---|---|
+| **Confidence (PR)** | Clauses with a passing check at this head | "3 of 4 checked, 1 failed" |
+| **Confidence (issue)** | Present fields among actor, trigger, outcome, limits, example | "3 of 5 specified" |
+| **Importance** | P0 = 8, P1 = 6, P2 = 3, P3 = 1, plus up to 2 for blocked issues | 0 to 10, or "Not set" |
+| **Hazard** | Highest matching rule: confirmed clash 10; deletion, migration or auth 8; public API 6; other code 3; docs 1 | 0 to 10 |
+| **Technical difficulty** | Up to 4 for size, 3 for modules touched, 3 for shared tables or routes | 0 to 10 |
+
+Rules that keep scores honest:
+
+- Never ask the AI how confident it is. Research shows self-reported confidence is too high.
+- Missing evidence is "Unknown", never 0.
+- Every score lists its reasons and the SHA it describes.
+- AI may raise hazard with quoted evidence. It may never lower it.
+- Say "checked", never "safe" or "90% correct".
+- Weights live in one versioned policy file.
+
+## 6. Algorithms
+
+### 6.1 Job scheduling (low cost per task)
+
+Landing recovery runs first, then queue runs. Other jobs are ordered by:
+
+`(importance + waiting_hours) / max(1, estimated_minutes)`
+
+Short, important work goes first, and waiting time prevents starvation. Unset importance counts as 3. Estimates use the median of past runs. A heap gives O(log n) per operation; v1 may use an indexed SQL query with the same order.
+
+Cost controls:
+
+- Combine events for the same PR within 30 seconds. A new head cancels jobs for the old head.
+- Run cheap steps first: text conflict, rules, AI, then containers.
+- Cache AI results by model, prompt version and input hash. Cache test evidence by git tree, suite version and image digest.
+- Use two AI levels, described below.
+- Reserve AI budget before each call. When it is used up, record `not_run` and require a maintainer to acknowledge it.
+
+**Two-level AI.** A cheap model answers first. Call the stronger model when any of these is true:
+
+- the output does not match the schema
+- a quoted clause does not appear in the source text
+- the text touches deletion, money, login or personal data
+- the cheap model reports a possible conflict, which needs confirmation
+
+Never escalate on the model's own confidence. The dangerous error is a cheap model that wrongly says "clear", so the evaluation runs both levels on every item and counts these silent misses. Record provider, model and prompt version for each result. Free providers receive the text, so they are allowed only for public repositories, set in the policy file.
+
+**Rate limits.** One token bucket per destination: GitHub writes, Slack, each AI provider. Slack allows about one message per second per channel. When a bucket is empty the job returns to the queue with a later start time. It never sleeps while holding a lease. Always obey `Retry-After`.
+
+**When CI fails**
+
+| Cause | How it is recognised | Action |
+|---|---|---|
+| `main` is broken | Base fails its own checks | Pause the queue, notify, blame nobody |
+| The PR broke it | Fails alone on a healthy base | Handover note |
+| Two PRs clash | Pass alone, fail together | Hold both, notify |
+| Flaky test | Fails, then passes on one retry | Block landing, mark `flaky` |
+| Runner or network | No complete result | Retry the job, blame nobody |
+
+### 6.2 Finding PRs that may clash
+
+1. Build a footprint per PR: files, routes, database tables, requirement entities (such as `invoice`), plus tables linked by foreign key.
+2. Use an inverted index from key to PRs and active clauses to find overlaps.
+3. Rank pairs by shared keys. Rare keys count more than common ones.
+4. Send at most the top 5 pairs per PR to the analyzer. It must quote both clauses and return a scenario as JSON HTTP steps.
+5. Run the scenario on the combined commit.
+
+Cost: O(n * f) to index n PRs with f keys, O(n^2 * f) worst-case pairing, at most 5n AI calls.
+
+| Scenario result | Action |
+|---|---|
+| Assertion fails | Hold both PRs. A maintainer confirms or dismisses it |
+| Passes | Record as evidence |
+| Cannot run | Show a caution, blame nobody |
+
+A confirmed scenario becomes a permanent check. Pairs that overlap but were not examined are listed in the comment and need `/pit ack` before landing together.
+
+### 6.3 Merge queue
+
+Order by importance plus one point per waiting day, then by enqueue time. Test one candidate at a time with up to `k = 4` PRs. Use `k = 1` when over 30% of recent candidates failed, because failed batches cost extra runs.
+
+```
+if base fails its own checks: pause, blame nobody
+build merge chain, eject text conflicts
+run full suite on the final commit
+if pass: land
+else:
+  low = 0 (known pass), high = k (known fail)
+  while high - low > 1: test the middle prefix, move low or high
+  p = PR at position high
+  test p alone, then p with each earlier PR
+  p fails alone            -> return p
+  pair fails               -> hold both
+  no pair explains it      -> hold the whole group
+  rebuild and retest the rest
+```
+
+The search always ends at a passing prefix next to a failing one, so `p` is where the failure appears. It might not be the first failure in the batch, so always retest what remains.
+
+For `k = 4`: 1 run when all pass, at most 7 runs to diagnose a failure, compared with 4 for one-at-a-time testing.
+
+Retry a failure once. Fail then pass is `flaky` and blocks landing. Infrastructure errors never blame a PR.
+
+**Owner writes these by hand:** the inverted index, the queue ordering, and the failure search. Optional fourth: the token bucket. Everything else can be delegated.
+
+## 7. Data model
+
+Evidence tables are append-only. Current state is a pointer to evidence.
+
+| Table | Key contents |
+|---|---|
+| `deliveries` | delivery ID (unique), event, payload, time |
+| `repos` | main SHA, queue status, policy version |
+| `work_items` | PR or issue number, state, `wanted_rev`, `done_rev` |
+| `snapshots` | item, number, head SHA, base SHA, body hash |
+| `requirements`, `clauses` | issue, revision hash, text, entities, approver, status |
+| `checks` | clause, version, steps, assertions, source |
+| `jobs` | type, input hash, state, lease, fencing token, attempts, estimate |
+| `budgets` | period, limit, reserved, used |
+| `runs`, `check_results` | SHA, tree, image, suite version, result, log location, seconds |
+| `analyses`, `scores`, `pair_findings` | input hash, model, prompt version, output, reasons |
+| `warnings` | both clause revisions, quotes, state, resolved by, reason |
+| `ai_cache` | input hash, model, prompt version, output |
+| `notifications` | event ID, channel, state, attempts, sent time |
+| `candidates`, `candidate_members` | base SHA, order, head SHAs, prefix SHAs, result |
+| `land_intents` | candidate, target SHA, state |
+| `decisions` | actor, action, reason, evidence IDs, time |
+| `handovers`, `comments` | target, revision, body, delivery state |
+
+Constraints: unique delivery ID, one open `land_intent` per repository, one active queue entry per PR, one open warning per clause pair, one notification per event and channel.
+
+## 8. Bot behaviour
+
+One comment per issue or PR, edited in place and found by a hidden marker. When inputs change it first shows "Rechecking". Older comment revisions can never replace newer ones.
+
+```
+Pit: HOLD   (head a1b2c3, requirement #12 rev 3)
+
+Adds account deletion.
+Caution: together with PR #8, deleting an account removes its invoices.
+
+Confidence            3 of 4 clauses checked, 1 failed
+Importance            8/10   P0
+Hazard                10/10  confirmed clash with #8
+Technical difficulty  4/10   6 files, 2 shared tables
+
+Not checked: email notice
+Next: a maintainer decides whether invoices survive deletion
+```
+
+Also publish a check run on the head SHA.
+
+Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`. All need write permission. `ack` and `dismiss` need a reason and expire when inputs change. Edited comments are ignored as commands.
+
+### 8.1 Slack notifications
+
+GitHub comments hold the full details. Slack only tells people that something needs them.
+
+1. Save the notification in the same transaction as the decision (outbox pattern), so a crash cannot lose it.
+2. A notifier worker inside the engine claims it as a normal job and posts to a Slack incoming webhook.
+3. On 429 or an error, retry later. After 5 attempts mark it `failed`. A Slack failure never blocks or changes a merge decision.
+
+| Event | Slack? |
+|---|---|
+| Early warning opened | Yes |
+| PR blocked by an open warning | Yes |
+| Two PRs held for a clash | Yes |
+| Queue paused, or `main` is broken | Yes |
+| Third failed handover | Yes |
+| PR landed, score changed, check passed | No, GitHub comment only |
+
+```
+HOLD: PR #7 and PR #8 clash
+Deleting an account removes its invoices.
+Needs: a maintainer decision
+Open: <link to the PR comment>
+```
+
+- One-way only. Decisions are made with GitHub commands, where permissions and history already exist.
+- Delivery is at least once. If the engine stops after sending but before saving, one duplicate message is possible. That is accepted.
+- Escape `&`, `<` and `>` in issue and PR text so nobody can trigger `@channel` through a title.
+- Send titles and links, never code, logs or hidden-check details. The webhook URL is a secret.
+
+## 9. Handover
+
+Stored as JSON, shown as Markdown.
+
+```json
+{
+  "schema": 1, "id": "ho_42", "attempt": 1,
+  "pr": 7, "head_sha": "a1b2c3", "base_sha": "d4e5f6",
+  "requirements": [{"issue": 12, "revision": 3}],
+  "reason": "CROSS_PR_REQUIREMENT_FAILURE",
+  "expected": "Invoice is readable after account deletion",
+  "observed": "Invoice returns 404",
+  "reproduce": ["create invoice", "delete account", "read invoice"],
+  "related_prs": [8],
+  "must_not_break": ["#12.1"],
+  "not_checked": ["#12.4 email notice"],
+  "open_questions": ["Should invoices be anonymised?"],
+  "next_owner": "maintainer",
+  "done_when": "The combined check passes"
+}
+```
+
+Reasons: `REQUIREMENT_FAILURE`, `CROSS_PR_REQUIREMENT_FAILURE`, `TEXT_CONFLICT`, `UNDERSPECIFIED`, `FLAKY`, `INFRASTRUCTURE`.
+
+- The receiver must stop if any SHA or revision is out of date.
+- For hidden checks, describe the behaviour but not the test source or exact inputs, so the fix cannot be hard-coded.
+- After 3 failed attempts, a person takes over.
+
+## 10. Security
+
+- PR code runs as non-root, without secrets or internet access, with CPU, memory and time limits.
+- Checks call the app from a separate container. A PR cannot edit them or fake an exit code.
+- Changes to dependencies, CI files or test configuration are held for a person.
+- Disable git hooks and submodules when building candidates. Candidate branches must not trigger GitHub Actions.
+- Treat issue text, PR text and code as untrusted. The analyzer has no tools, and its output must match a schema.
+- Escape mentions and links in bot comments.
+- Containers are not a perfect boundary, so v1 runs only the prepared demo PRs.
+
+## 11. Code structure and maintainability
+
+```
+engine/cmd/{engine,runner}
+engine/internal/domain     pure rules: states, warnings, scoring, queue order, failure search
+engine/internal/{intake,jobs,queue,store,github,comments,notify,ai}
+analyzer/                  clause extraction, clash suggestions
+schemas/                   JSON Schemas shared by all languages
+migrations/  policy/  checks/  demo/  docs/adr/
+```
+
+1. `domain` has no database, network or clock access. Pass time in as a value.
+2. PR states change only through one `Transition(state, event)` function.
+3. Only `queue/land.go` may update `main`.
+4. GitHub, analyzer, runner and AI provider sit behind interfaces with fakes for tests.
+5. Generate types from `schemas/`. Never write the same type by hand twice.
+6. Never keep a transaction open during a network call.
+7. One short decision record per major choice in `docs/adr/`.
+8. CI runs formatting, linting, tests and `go test -race`.
+9. Small commits, one idea each, authored by the owner.
+
+### 11.1 Design patterns
+
+Use a pattern only where it removes real complexity.
+
+| Pattern | Where | Why |
+|---|---|---|
+| Adapter | GitHub, Postgres, Slack, AI providers | Swap or fake the outside world |
+| Strategy | Queue ordering, AI level choice | Compare policies in the evaluation without changing the queue |
+| Decorator | Around the AI client: `Cache(RateLimit(Retry(client)))` | Each concern is separate and testable. A cache hit uses no rate limit |
+| Facade | `analysis.Run(issue)` | Callers do not know about index, cache, levels and storage |
+| Factory | One function that builds the AI client from config | One place knows the concrete types |
+
+With this order one rate-limit token covers a call and its retries, so keep retries at 1 and let the job queue handle longer waits.
+
+### 11.2 Scaling plan
+
+Worked example: 1,000 PRs per day with 5 test minutes each.
+
+- Events: about 1 every 86 seconds. Not a problem.
+- Tests: 5,000 minutes per day, so about 4 busy runners. **This is the bottleneck.** Batching, caching and early blocking all reduce it.
+- GitHub writes: general limit of 80 content-creating requests per minute and 500 per hour, so one edited comment is better than many new ones.
+
+| Tool | MVP | Add it when |
+|---|---|---|
+| Message queue | Postgres | Job claiming becomes a measured limit |
+| Cache | Postgres table | Several engines need shared data faster than Postgres gives it. Then Redis, for cache only |
+| Log storage | Local disk behind an interface | Logs outgrow one machine. Then blob storage |
+| Partitioning | No | Event or run tables outgrow memory. Partition by month |
+| Sharding | No | One database cannot take the writes. Shard by `repo_id`, because no decision crosses repositories |
+| CDN | No | Not expected. Data is private and has few readers |
+
+## 12. Acceptance criteria
+
+Each one is an automated test.
+
+- **AC1.** Ten copies of one delivery create one refresh job.
+- **AC2.** Shuffled, dropped and mid-job events reach the same state as GitHub after reconciliation.
+- **AC3.** A worker with an expired token cannot save a current result.
+- **AC4.** If `main` moves after testing, the candidate does not land.
+- **AC5.** If a PR head or requirement changes before the land intent, the candidate does not land.
+- **AC6.** Stopping the engine at each landing step never loses or repeats a landing.
+- **AC7.** In 1,000 random queue simulations, every landed SHA has a complete passing run.
+- **AC8.** With no early warning raised, PRs A and B pass alone, are held together, and the comment quotes both clauses.
+- **AC9.** With no early warning raised, if B already landed, A is held.
+- **AC10.** Editing tests or returning a fake exit code cannot pass a check.
+- **AC11.** An AI timeout, invalid output or empty budget never leads to a pass.
+- **AC12.** Repeated comment jobs leave one current comment.
+- **AC13.** Rerunning unchanged input makes no AI calls and no container runs.
+- **AC14.** Database rows alone explain every landing, hold and score.
+- **AC15.** No comment shows a score without its reasons.
+- **AC16.** A new issue that conflicts with an active clause gets a warning that quotes both clauses, and coding is not blocked.
+- **AC17.** A PR with an open warning cannot enter the queue. A warning opened during testing prevents landing.
+- **AC18.** After a maintainer dismisses the warning with a reason, the PR can queue, and the reason is stored.
+- **AC19.** Stopping the engine between a decision and its Slack message never loses the message.
+- **AC20.** With Slack down, merge decisions are unchanged.
+- **AC21.** An invalid schema or an invented quote from the cheap model always triggers the stronger model.
+- **AC22.** A PR title containing `<!channel>` does not notify the channel.
+
+## 13. Demo and evaluation
+
+Demo repository: a small invoicing app with an HTTP API and Postgres.
+
+Label 20 PRs before building the detector: 6 clean, 4 that break their own requirement, 2 with a text conflict, 6 forming three requirement clashes, 1 that tampers with tests, 1 with prompt injection. Some clean PRs must share tables so false alarms can appear. Write checks from the requirements before writing the PRs. Keep one clash hidden while tuning prompts. Seed about 10 baseline clauses, and write 6 issues: 3 that conflict with a baseline clause and 3 that share a topic but do not conflict.
+
+Compare four setups on the same PRs in three arrival orders: per-PR CI only, one-at-a-time queue, Pit without AI, full Pit.
+
+Report raw counts: conflicts caught at issue time and at queue time, false warnings, cheap-model silent misses, broken requirements missed, false holds, container minutes, AI tokens, time to merge. Twenty prepared PRs show that the design works. They do not prove general accuracy.
+
+## 14. Milestones
+
+| Days | Deliver | Proves |
+|---|---|---|
+| 1 | Spike: App updates a protected `main` by SHA, PR shows as merged, stale base is rejected | Landing design |
+| 2 to 4 | Schema, webhooks, reconciler, jobs, bot comment | AC1 to AC3, AC12 |
+| 5 to 7 | Runner, trusted checks, one-PR queue, crash recovery | AC4 to AC7, AC10 |
+| 8 to 9 | Requirements, approval, scores, handover, two-level AI | AC11, AC13, AC15, AC21 |
+| 10 | Inverted index and early warnings on issues | AC16 to AC18 |
+| 11 | Clash scenarios and holds for waiting PRs | AC8, AC9 |
+| 12 | Slack notifier, batches and failure search | AC19, AC20, AC22, AC7 again |
+| 13 to 14 | Evaluation and demo | AC14 |
+
+**If late, cut in this order:** batching (keep `k = 1`), the second AI level (use the stronger model only), AI clash scenarios (use maintainer-written ones). Never cut landing safety or early warnings.
+
+**After the MVP:** web page, "check my draft" command, Slack buttons, architecture rules as a clause type, several repositories.
+
+**Working method per milestone:** research (facts and risks in a short note), plan (tasks linked to AC numbers), owner approval, implement in small commits, then show the passing AC tests.
+
+## 15. Risks
+
+1. **Highest: the AI may miss a clash.** Then every check passes and a broken combination merges. R1 proves the commit was tested, not that the tests were enough. Mitigation: foreign-key matching, visible unexamined pairs, maintainer scenarios, and measuring misses.
+2. **The App may not be able to update a protected `main`.** GitHub documents fast-forward reference updates and marks PRs merged when their commits reach the base branch, but the ruleset bypass is untested here. Day 1 settles it. If it fails, stop and redesign landing before building more.
+3. **Approval may feel slow.** Mitigation: drafted clauses, one command to approve.
+4. **Scope is tight for 14 days.** Use the cut order above.
+5. **Too many false warnings.** People will dismiss without reading, and blocking will feel unfair. Mitigation: require quotes, confirm with the stronger model, report the false warning count.
+
+## 16. Decisions for the owner
+
+**Decided on 2026-12-21:** early warnings warn first and block when the PR is ready to ship. Slack is the notification channel. The web page is after the MVP.
+
+Defaults below are used unless changed.
+
+| Decision | Default | Alternative |
+|---|---|---|
+| Batch size | 4 | 1: simpler, more CI minutes when PRs are healthy |
+| Confirmed clash | Hold both | Let the more important PR through: faster, but the tool makes a product decision |
+| Unapproved requirement | Block the queue | Warn only: easier adoption, weaker guarantee |
+| Demo app language | TypeScript | Python: one less toolchain near the analyzer |
