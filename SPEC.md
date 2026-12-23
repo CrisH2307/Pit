@@ -414,15 +414,17 @@ Reasons: `REQUIREMENT_FAILURE`, `CROSS_PR_REQUIREMENT_FAILURE`, `TEXT_CONFLICT`,
 engine/cmd/{engine,runner}
 engine/internal/domain     pure rules: states, warnings, scoring, queue order, failure search
 engine/internal/{intake,jobs,queue,store,github,comments,notify,ai}
-analyzer/                  clause extraction, clash suggestions
-schemas/                   JSON Schemas shared by all languages
-migrations/  policy/  checks/  demo/  docs/adr/
+engine/internal/analysis   clause drafts, clash suggestions
+schemas/                   JSON Schemas for AI output, pit.yml and handovers
+migrations/  policy/  docs/adr/
 ```
+
+The demo app is a separate repository, because Pit controls its `main`.
 
 1. `domain` has no database, network or clock access. Pass time in as a value.
 2. PR states change only through one `Transition(state, event)` function.
 3. Only `queue/land.go` may update `main`.
-4. GitHub, analyzer, runner and AI provider sit behind interfaces with fakes for tests.
+4. GitHub, runner and AI provider sit behind interfaces with fakes for tests.
 5. Generate types from `schemas/`. Never write the same type by hand twice.
 6. Never keep a transaction open during a network call.
 7. One short decision record per major choice in `docs/adr/`.
