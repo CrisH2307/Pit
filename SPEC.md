@@ -94,8 +94,8 @@ If an event arrives while a refresh is running, the refresh must run again. Use 
 
 Do not use the pull request merge endpoint. It can check the PR head but not the base, so it could create a combination nobody tested.
 
-1. Build merge commits (`--no-ff`) for each PR on top of current `main`. Push to `pit/candidate/<id>`.
-2. Run the full required suite on that exact SHA.
+1. Build merge commits (`--no-ff`) for each PR on top of current `main`. Push to `refs/pit/candidate/<id>`, which is not a branch, so it should not start GitHub Actions. The day 1 spike checks this.
+2. Run the full required suite (section 4.2) on that exact SHA.
 3. Fetch `main`, PR heads, PR states and requirement text again.
 4. In one transaction: lock the repository row, recheck all inputs, check that no member has an open early warning, insert a `land_intent`.
 5. Update `main` to the tested SHA using the update-reference API with `force=false`. GitHub rejects this if it is not a fast-forward.
@@ -106,11 +106,16 @@ Do not use the pull request merge endpoint. It can check the PR head but not the
 | `main` moved during testing | Discard the candidate and rebuild |
 | PR or requirement changed before step 4 | Discard the candidate and rebuild |
 | A new early warning opened before step 4 | Discard the candidate, take that PR out of the queue, notify |
-| PR changed after step 4 | Land the tested head. Comment that newer commits are not included |
+| PR changed after step 4 | Land the tested head. If GitHub leaves the PR open, mark it `partly_landed` and comment that newer commits are not included. It needs a new `/pit queue` |
 | Crash or timeout at step 5 | On restart read `main`, then finish or safely retry the same SHA |
 | `main` was forced backwards | Pause the queue and ask a maintainer |
 
-A repository ruleset lets only the App update `main` and blocks force pushes.
+Use two repository rulesets, because bypass is granted for a whole ruleset:
+
+- **Restrict updates**, with the App as the only bypass actor.
+- **Block force pushes and deletions**, with no bypass actor, so even the App cannot rewrite `main`.
+
+On GitHub Free, rulesets exist only for public repositories. Where they are missing, Pit stays in warnings-only mode.
 
 ## 4. Requirements
 
