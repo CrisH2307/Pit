@@ -1,6 +1,6 @@
 # Rules for coding agents in this repo
 
-Pit is a GitHub App and merge queue that checks pull requests against approved requirements. `SPEC.md` is the source of truth. Full team rules: the `team-workflow` skill in `~/.claude/skills/`.
+Pit is a GitHub App and merge queue that checks pull requests against approved requirements. `SPEC.md` is the source of truth. Full team rules: the `team-workflow` skill.
 
 - Every PR targets `qa`, one branch (`NEEDS_CRIS_REVIEW/<topic>`) and one PR per task, cut from `origin/qa` in your
   own worktree. Only the release PR targets `main`, and only Cris merges it.
