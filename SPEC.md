@@ -67,7 +67,7 @@ TypeScript is used by the demo app, and by the web page after the MVP.
 
 These rules must never be broken.
 
-- **R1.** `main` moves only to a SHA with a complete passing run.
+- **R1.** When merging by Pit is on, `main` moves only to a SHA with a complete passing run.
 - **R2.** Every result stores the inputs it used: head SHA, base SHA, requirement revisions, check suite version, policy version. If any input changed, the result is history and cannot authorise a merge.
 - **R3.** `fail`, `error`, `flaky`, `unknown` and `not_run` never count as `pass`.
 - **R4.** Each repository has at most one open landing.
@@ -128,7 +128,7 @@ An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remai
 3. A maintainer approves with `/pit approve <revision-hash>`. The hash prevents approving text that changed after it was read.
 4. Editing the issue creates a new unapproved revision and pauses linked PRs.
 5. A PR links with `Requirement: #12`. Without an approved requirement it cannot enter the queue.
-6. After landing, clauses stay active until an approver retires them. In warnings-only mode the approved revision becomes active when Pit sees that a person merged the linked PR, and the clauses it supersedes retire in the same transaction. A draft that nobody approved never becomes active. Clauses of an issue labelled `baseline` describe what already exists, so they become active when an approver approves them.
+6. After landing, clauses stay active until an approver retires them. In warnings-only mode the approved revision becomes active when Pit sees that a person merged the linked PR, and the clauses it supersedes retire in the same transaction. A draft that nobody approved never becomes active. Clauses of an issue labelled `baseline` describe what already exists, so they become active when an approver uses `/pit approve <revision-hash> baseline`. The label alone does nothing, because people who are not approvers may be able to add it.
 7. To change an active clause, a new issue says `Supersedes: #12.2`. The old clause stays active until the new one lands, and both changes happen in one transaction. Retiring first would leave `main` unprotected, and retiring later would block the new PR.
 
 Each clause has zero or more **checks**: HTTP steps and assertions written as data and stored outside the repository being tested. Clauses without a check are shown as "not checked".
@@ -162,7 +162,7 @@ Why block at queue entry and not only at landing: a blocked PR would otherwise w
 
 A pair linked by `Supersedes` does not open a warning.
 
-**Limits.** The bot sees an issue only after it is posted. A detector like this misses real conflicts, so the queue checks in section 6.2 stay as the second net. A new repository has no active clauses, so a maintainer seeds a baseline with issues labelled `baseline`.
+**Limits.** The bot sees an issue only after it is posted. A detector like this misses real conflicts, so the queue checks in section 6.2 stay as the second net. A new repository has no active clauses, so a maintainer seeds a baseline with issues labelled `baseline` (section 4, item 6).
 
 ### 4.2 The required suite and `pit.yml`
 
@@ -502,7 +502,7 @@ Each one is an automated test.
 - **AC30.** In warnings-only mode Pit never updates a branch, and a PR merged by a person activates only approved clauses and retires the ones they supersede.
 - **AC31.** With the target branch set to `qa`, Pit lands on `qa` and never touches `main`.
 - **AC32.** A PR that changes `pit.yml` is held. After an approver acknowledges that head SHA, it is tested with its own version. A new head needs a new acknowledgement.
-- **AC33.** An approved `baseline` issue has active clauses without a linked PR.
+- **AC33.** An issue approved with `baseline` has active clauses without a linked PR. An issue that only has the label does not.
 - **AC34.** No file in a PR or in the tested repository can change the approvers, the AI endpoint or the budget.
 - **AC35.** While `main` is broken, one repair PR chosen by an approver can land if its full suite passes. Nothing else can.
 - **AC36.** The build and the running app cannot reach the internet, and install scripts from packages do not run. A PR that changes only a script in `package.json` cannot run it during the install step.
