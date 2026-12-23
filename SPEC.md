@@ -408,6 +408,7 @@ Reasons: `REQUIREMENT_FAILURE`, `CROSS_PR_REQUIREMENT_FAILURE`, `TEXT_CONFLICT`,
 - Treat issue text, PR text and code as untrusted. The analyzer has no tools, and its output must match a schema.
 - Escape mentions and links in bot comments.
 - Containers are not a perfect boundary, so Pit builds and runs only PRs from branches in the same repository. It never fetches or runs code from a fork.
+- The policy file is on the computer that runs Pit, never in the tested repository. Otherwise a PR could add an approver or send the AI key to another server. The `policy/` folder here holds only an example.
 - Checks used in the evaluation stay in a private place, because this repository is public.
 
 ## 11. Code structure and maintainability
@@ -501,6 +502,7 @@ Each one is an automated test.
 - **AC31.** With the target branch set to `qa`, Pit lands on `qa` and never touches `main`.
 - **AC32.** A PR that changes `pit.yml` is held. After an approver acknowledges that head SHA, it is tested with its own version. A new head needs a new acknowledgement.
 - **AC33.** An approved `baseline` issue has active clauses without a linked PR.
+- **AC34.** No file in a PR or in the tested repository can change the approvers, the AI endpoint or the budget.
 
 ## 13. Demo and evaluation
 
