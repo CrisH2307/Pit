@@ -203,7 +203,7 @@ Landing recovery runs first, then queue runs. Other jobs are ordered by:
 
 `(importance + waiting_hours) / max(1, estimated_minutes)`
 
-Short, important work goes first, and waiting time prevents starvation. Unset importance counts as 3. Estimates use the median of past runs. A heap gives O(log n) per operation; v1 may use an indexed SQL query with the same order.
+Short, important work goes first, and waiting time prevents starvation. Unset importance counts as 3. Estimates use the median of past runs. Scores grow at different speeds, because each one is divided by its own estimate. The order therefore changes while jobs wait, so a heap or index with stored scores becomes wrong. v1 calculates the score when a job is claimed and sorts the pending jobs, which is fast enough for hundreds of them.
 
 Cost controls:
 
@@ -254,7 +254,9 @@ A confirmed scenario becomes a permanent check. Pairs that overlap but were not 
 
 ### 6.3 Merge queue
 
-Order by importance plus one point per waiting day, then by enqueue time. Test one candidate at a time with up to `k = 4` PRs. Use `k = 1` when over 30% of recent candidates failed, because failed batches cost extra runs.
+Order by importance plus one point per waiting day, then by enqueue time. Test one candidate at a time with up to `k = 4` PRs. Until v0.4, `k` is always 1.
+
+From v0.4, choose `k` from the failure rate per PR, not per batch. If 10% of PRs fail, about 34% of batches of 4 fail, so a limit on batch failures would switch between 1 and 4 again and again. Go down to `k = 1` above 12% and return to 4 below 8%. These limits are starting values for the evaluation. Failed batches cost extra runs.
 
 ```
 if base fails its own checks: pause, blame nobody
@@ -274,7 +276,7 @@ else:
 
 The search always ends at a passing prefix next to a failing one, so `p` is where the failure appears. It might not be the first failure in the batch, so always retest what remains.
 
-For `k = 4`: 1 run when all pass, at most 7 runs to diagnose a failure, compared with 4 for one-at-a-time testing.
+For `k = 4`: 1 run when all pass, at most 7 runs to diagnose a failure, compared with 4 for one-at-a-time testing. Retries of failed runs and the retest of the remaining PRs come on top, and the evaluation reports them.
 
 Retry a failure once. Fail then pass is `flaky` and blocks landing. Infrastructure errors never blame a PR.
 
