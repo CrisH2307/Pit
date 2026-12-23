@@ -472,7 +472,7 @@ Each one is an automated test.
 - **AC4.** If `main` moves after testing, the candidate does not land.
 - **AC5.** If a PR head or requirement changes before the land intent, the candidate does not land.
 - **AC6.** Stopping the engine at each landing step never loses or repeats a landing.
-- **AC7.** In 1,000 random queue simulations, every landed SHA has a complete passing run.
+- **AC7.** In 1,000 random queue simulations, every landed SHA has a complete passing run. Run with `k = 1` first, and with batches in v0.4.
 - **AC8.** With no early warning raised, PRs A and B pass alone, are held together, and the comment quotes both clauses.
 - **AC9.** With no early warning raised, if B already landed, A is held.
 - **AC10.** Editing tests or returning a fake exit code cannot pass a check.
@@ -481,13 +481,23 @@ Each one is an automated test.
 - **AC13.** Rerunning unchanged input makes no AI calls and no container runs.
 - **AC14.** Database rows alone explain every landing, hold and score.
 - **AC15.** No comment shows a score without its reasons.
-- **AC16.** A new issue that conflicts with an active clause gets a warning that quotes both clauses, and coding is not blocked.
+- **AC16.** With "invoices are kept for 7 years" active, a new issue "users can delete their account" gets a warning that quotes both clauses, although they share no entity. Coding is not blocked.
 - **AC17.** A PR with an open warning cannot enter the queue. A warning opened during testing prevents landing.
 - **AC18.** After a maintainer dismisses the warning with a reason, the PR can queue, and the reason is stored.
 - **AC19.** Stopping the engine between a decision and its Slack message never loses the message.
 - **AC20.** With Slack down, merge decisions are unchanged.
 - **AC21.** An invalid schema or an invented quote from the cheap model always triggers the stronger model.
 - **AC22.** A PR title containing `<!channel>` does not notify the channel.
+- **AC23.** A check for a feature that has not landed does not make `main` count as broken.
+- **AC24.** When a clause supersedes an active one, both changes are stored with the landing or neither is.
+- **AC25.** An AI answer from a model that is not allowed, or from an unknown model, is stored as `not_run`.
+- **AC26.** A command from a person who is not an approver changes nothing.
+- **AC27.** Code from a fork is never fetched, built or run.
+- **AC28.** The same command comment, read ten times, acts once.
+- **AC29.** With webhooks off, polling alone finds a new issue and comments on it.
+- **AC30.** In warnings-only mode Pit never updates a branch, and a PR merged by a person activates its clauses.
+- **AC31.** With the target branch set to `qa`, Pit lands on `qa` and never touches `main`.
+- **AC32.** A PR that changes `pit.yml` is tested with the version on the target branch.
 
 ## 13. Demo and evaluation
 
