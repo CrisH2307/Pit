@@ -217,7 +217,7 @@ Cost controls:
 
 **AI provider.** Pit calls any OpenAI-compatible endpoint, set in the policy file. Users bring their own key. Issue and PR text goes to that provider, and the README must say so.
 
-- The policy file lists the allowed models. Always name one, never use automatic routing.
+- The policy file lists the allowed models. Each entry has the name to request, the names accepted in the answer, and the input and output price. Providers often answer with a longer or dated name, and the price is needed for the budget. Always name a model, never use automatic routing.
 - Read which model really answered, from the `X-Routed-Via` header or the `model` field. Store it with the result. An answer from a model that is not allowed, or from an unknown one, is `not_run`, never "no conflict".
 - After 45 seconds or an error, try one other allowed model, then record `not_run`.
 - The budget stops at 5 US dollars per month unless the user changes it.
@@ -568,7 +568,7 @@ If 1 or 2 fails, redesign landing before v0.2. v0.1 does not depend on it.
 
 **Decided on 2026-12-21:** early warnings warn first and block when the PR is ready to ship. Slack is the notification channel. The web page is after the MVP.
 
-**Decided on 2026-12-23:** early warnings are the first public release and the merge queue follows. The analyzer is written in Go inside the engine. Any OpenAI-compatible AI provider works, with a limit of 5 to 10 per month. PRs go into `qa`.
+**Decided on 2026-12-23:** early warnings are the first public release and the merge queue follows. The analyzer is written in Go inside the engine. Any OpenAI-compatible AI provider works, with a limit of 5 to 10 US dollars per month (currency assumed). PRs go into `qa`.
 
 Defaults below are used unless changed.
 
