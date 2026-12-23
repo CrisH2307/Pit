@@ -99,7 +99,7 @@ Do not use the pull request merge endpoint. It can check the PR head but not the
 1. Build merge commits (`--no-ff`) for each PR on top of current `main`. Push to `refs/pit/candidate/<id>`, which is not a branch, so it should not start GitHub Actions. The day 1 spike checks this.
 2. Run the full required suite (section 4.2) on that exact SHA.
 3. Fetch `main`, PR heads, PR states and requirement text again.
-4. In one transaction: lock the repository row, recheck all inputs, check that no member has an open early warning, insert a `land_intent`.
+4. In one transaction: lock the repository row, recheck all inputs, check that no member has an open early warning or an unfinished comparison that nobody acknowledged, insert a `land_intent`.
 5. Update `main` to the tested SHA using the update-reference API with `force=false`. GitHub rejects this if it is not a fast-forward.
 6. Read `main` back. In one transaction, record the landing, activate its requirements and retire the clauses they supersede.
 
@@ -135,13 +135,13 @@ Each clause has zero or more **checks**: HTTP steps and assertions written as da
 
 ### 4.1 Early warnings: warn first, block at the end
 
-When an issue is created or edited, compare its drafted clauses with every active clause and every approved clause that has not landed yet.
+When an issue is created, edited or approved, compare its clauses with every active clause and every approved clause that has not landed yet. Comparing again at approval catches two new issues that were both drafts at first.
 
-1. Up to 50 active and approved clauses: compare the new clauses with all of them. Above that, use the inverted index from section 6.2 to pick the top 50. In both cases the index only sets the order.
+1. Up to 50 active and approved clauses: compare the new clauses with all of them. Above that, compare them in groups of 50 until all are done or the budget stops. Clauses that were left out are listed in the comment as "not compared". When the inverted index from section 6.2 exists, it decides which group goes first.
 2. Ask the analyzer whether each candidate pair conflicts. It must quote both clauses.
 3. Save a `warning` and show it in the issue comment. Nothing is blocked yet.
 4. Every PR linked to that issue shows the open warning from the moment it is opened.
-5. `/pit queue` is refused while a warning is open. The landing transaction checks again (section 3.3).
+5. `/pit queue` is refused while a warning is open, or while the comparison for the current revision is missing or `not_run`. An approver can acknowledge a `not_run`. The landing transaction checks again (section 3.3).
 
 ```
 OPEN --> RESOLVED    one of the two requirements was revised and no longer conflicts
@@ -213,7 +213,7 @@ Cost controls:
 - Run cheap steps first: text conflict, rules, AI, then containers.
 - Cache AI results by model, prompt version and input hash. Cache test evidence by git tree, suite version and image digest.
 - Use two AI levels from v0.4, described below. Until then, use one tested model for everything.
-- Reserve AI budget before each call. When it is used up, record `not_run` and require a maintainer to acknowledge it.
+- Reserve AI budget before each call. When it is used up, record `not_run`. Every `not_run`, for any reason, needs an approver to acknowledge it before the PR can queue.
 
 **AI provider.** Pit calls any OpenAI-compatible endpoint, set in the policy file. Users bring their own key. Issue and PR text goes to that provider, and the README must say so.
 
@@ -478,12 +478,12 @@ Each one is an automated test.
 - **AC8.** With no early warning raised, PRs A and B pass alone, are held together, and the comment quotes both clauses.
 - **AC9.** With no early warning raised, if B already landed, A is held.
 - **AC10.** Editing tests or returning a fake exit code cannot pass a check.
-- **AC11.** An AI timeout, invalid output or empty budget never leads to a pass.
+- **AC11.** An AI timeout, invalid output or empty budget is shown as "not compared", never as a pass or "no conflict". Without an acknowledgement the PR cannot queue.
 - **AC12.** Repeated comment jobs leave one current comment.
 - **AC13.** Rerunning unchanged input makes no AI calls and no container runs.
 - **AC14.** Database rows alone explain every landing, hold and score.
 - **AC15.** No comment shows a score without its reasons.
-- **AC16.** With "invoices are kept for 7 years" active, a new issue "users can delete their account" gets a warning that quotes both clauses, although they share no entity. Coding is not blocked.
+- **AC16.** With "invoices are kept for 7 years" active, a new issue "users can delete their account" gets a warning that quotes both clauses, although they share no entity. The same happens when both issues are new and the second one is approved. Coding is not blocked.
 - **AC17.** A PR with an open warning cannot enter the queue. A warning opened during testing prevents landing.
 - **AC18.** After a maintainer dismisses the warning with a reason, the PR can queue, and the reason is stored.
 - **AC19.** Stopping the engine between a decision and its Slack message never loses the message.
