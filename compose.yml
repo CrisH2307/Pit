@@ -12,7 +12,7 @@ services:
     volumes:
       - postgres:/var/lib/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "pit"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pit"]
       interval: 2s
       timeout: 5s
       retries: 15
