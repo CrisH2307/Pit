@@ -126,15 +126,16 @@ An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remai
 3. A maintainer approves with `/pit approve <revision-hash>`. The hash prevents approving text that changed after it was read.
 4. Editing the issue creates a new unapproved revision and pauses linked PRs.
 5. A PR links with `Requirement: #12`. Without an approved requirement it cannot enter the queue.
-6. After landing, clauses stay active until a maintainer retires them.
+6. After landing, clauses stay active until an approver retires them. In warnings-only mode they become active when Pit sees that a person merged the linked PR.
+7. To change an active clause, a new issue says `Supersedes: #12.2`. The old clause stays active until the new one lands, and both changes happen in one transaction. Retiring first would leave `main` unprotected, and retiring later would block the new PR.
 
-Each clause has zero or more **checks**: HTTP steps and assertions written as data and stored outside the demo repository. Clauses without a check are shown as "not checked".
+Each clause has zero or more **checks**: HTTP steps and assertions written as data and stored outside the repository being tested. Clauses without a check are shown as "not checked".
 
 ### 4.1 Early warnings: warn first, block at the end
 
 When an issue is created or edited, compare its drafted clauses with every active clause and every approved clause that has not landed yet.
 
-1. Find candidates by shared entities, using the same inverted index as section 6.2.
+1. Up to 50 active and approved clauses: compare the new clauses with all of them. Above that, use the inverted index from section 6.2 to pick the top 50. In both cases the index only sets the order.
 2. Ask the analyzer whether each candidate pair conflicts. It must quote both clauses.
 3. Save a `warning` and show it in the issue comment. Nothing is blocked yet.
 4. Every PR linked to that issue shows the open warning from the moment it is opened.
@@ -155,11 +156,27 @@ OPEN --> RESOLVED    one of the two requirements was revised and no longer confl
 
 Why block at queue entry and not only at landing: a blocked PR would otherwise waste container minutes. A passing AI scenario does not close a warning, because of rule R5.
 
+**Why not only shared entities:** "users can delete their account" and "invoices are kept for 7 years" share no entity. A PR has foreign keys that link them, but an issue has no code yet, so an index alone would miss the main example of this document.
+
+A pair linked by `Supersedes` does not open a warning.
+
 **Limits.** The bot sees an issue only after it is posted. A detector like this misses real conflicts, so the queue checks in section 6.2 stay as the second net. A new repository has no active clauses, so a maintainer seeds a baseline with issues labelled `baseline`.
+
+### 4.2 The required suite and `pit.yml`
+
+The required suite of a commit is:
+
+- the checks of all active clauses, except those superseded by a PR in this commit, plus
+- the checks of clauses linked to the PRs in this commit, plus
+- confirmed scenarios (section 6.2) whose clauses are all in the two groups above.
+
+It is computed again for every commit tested, including each prefix in the failure search. A check for a feature that is not in the commit is not part of its suite. Otherwise it would fail on `main`, and Pit would report a healthy `main` as broken.
+
+`pit.yml` in the user's repository says how to build and start the app and which address shows that it is ready. Pit always reads it from `main`, never from a PR, so a PR cannot change its own rules. v1 supports one web app with an HTTP API.
 
 ## 5. Scoring
 
-Four separate scores and no total. A total would let high importance hide high hazard. Scores inform people and order work. Only checks and holds decide merges.
+Separate scores and no total. Technical difficulty comes last because it affects no decision. A total would let high importance hide high hazard. Scores inform people and order work. Only checks and holds decide merges.
 
 | Score | Rule | Shown as |
 |---|---|---|
@@ -167,7 +184,7 @@ Four separate scores and no total. A total would let high importance hide high h
 | **Confidence (issue)** | Present fields among actor, trigger, outcome, limits, example | "3 of 5 specified" |
 | **Importance** | P0 = 8, P1 = 6, P2 = 3, P3 = 1, plus up to 2 for blocked issues | 0 to 10, or "Not set" |
 | **Hazard** | Highest matching rule: confirmed clash 10; deletion, migration or auth 8; public API 6; other code 3; docs 1 | 0 to 10 |
-| **Technical difficulty** | Up to 4 for size, 3 for modules touched, 3 for shared tables or routes | 0 to 10 |
+| **Technical difficulty** (after v0.3) | Up to 4 for size, 3 for modules touched, 3 for shared tables or routes | 0 to 10 |
 
 Rules that keep scores honest:
 
@@ -302,7 +319,6 @@ Caution: together with PR #8, deleting an account removes its invoices.
 Confidence            3 of 4 clauses checked, 1 failed
 Importance            8/10   P0
 Hazard                10/10  confirmed clash with #8
-Technical difficulty  4/10   6 files, 2 shared tables
 
 Not checked: email notice
 Next: a maintainer decides whether invoices survive deletion
