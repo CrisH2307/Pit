@@ -312,10 +312,11 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `notifications` | event ID, channel, state, attempts, sent time |
 | `candidates`, `candidate_members` | base SHA, order, head SHAs, prefix SHAs, result |
 | `land_intents` | candidate, target SHA, state |
+| `commands` | comment ID (unique), command, actor, result |
 | `decisions` | actor, action, reason, evidence IDs, time |
 | `handovers`, `comments` | target, revision, body, delivery state |
 
-Constraints: unique delivery ID, one open `land_intent` per repository, one active queue entry per PR, one open warning per clause pair, one notification per event and channel.
+Constraints: unique delivery ID, one open `land_intent` per repository, one active queue entry per PR, one open warning per clause pair, one notification per event and channel, one command per comment.
 
 ## 8. Bot behaviour
 
@@ -337,7 +338,7 @@ Next: a maintainer decides whether invoices survive deletion
 
 Also publish a check run on the head SHA.
 
-Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`. All need write permission. `ack` and `dismiss` need a reason and expire when inputs change. Edited comments are ignored as commands.
+Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`. Only approvers may use them, and the policy file lists the approvers. Check this when the command runs, not when it arrives. Store the comment ID, so one comment never acts twice. A program that uses an approver's own GitHub account cannot be told apart from that person. `ack` and `dismiss` need a reason and expire when inputs change. Edited comments are ignored as commands.
 
 ### 8.1 Slack notifications
 
@@ -404,7 +405,8 @@ Reasons: `REQUIREMENT_FAILURE`, `CROSS_PR_REQUIREMENT_FAILURE`, `TEXT_CONFLICT`,
 - Disable git hooks and submodules when building candidates. Candidate branches must not trigger GitHub Actions.
 - Treat issue text, PR text and code as untrusted. The analyzer has no tools, and its output must match a schema.
 - Escape mentions and links in bot comments.
-- Containers are not a perfect boundary, so v1 runs only the prepared demo PRs.
+- Containers are not a perfect boundary, so Pit builds and runs only PRs from branches in the same repository. It never fetches or runs code from a fork.
+- Checks used in the evaluation stay in a private place, because this repository is public.
 
 ## 11. Code structure and maintainability
 
