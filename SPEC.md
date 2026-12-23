@@ -1,6 +1,8 @@
-# Pit: Build Specification v1.1
+# Pit: Build Specification v1.2
 
 Owner: CrisH2307. Status: ready for planning. Target: 14 working days.
+
+**Changes in v1.2:** three public releases with early warnings first, polling as the main input, Pit runs on the user's computer, analyzer in Go, AI provider rules, a defined required suite, superseding, approvers, a target branch setting. The diagrams in `docs/` still show v1.1.
 
 **Changes in v1.1:** early warnings on issues that block at queue time, Slack notifications, two-level AI, scaling plan, design patterns. The web page moved out of the MVP.
 
