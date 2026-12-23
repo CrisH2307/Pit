@@ -27,7 +27,7 @@ Owner: CrisH2307. Status: ready for planning. Target: 14 working days.
 
 **Goals**
 
-- G1. `main` only ever moves to a commit that passed every required check.
+- G1. When merging by Pit is on, `main` only ever moves to a commit that passed every required check.
 - G2. Every issue and PR gets one clear comment with cautions and evidence-based scores.
 - G3. Every decision can be explained from the database alone.
 - G4. CI minutes and AI tokens per merged PR are measured and kept low.
@@ -239,7 +239,7 @@ Never escalate on the model's own confidence. The dangerous error is a cheap mod
 
 | Cause | How it is recognised | Action |
 |---|---|---|
-| `main` is broken | Base fails its own checks | Pause the queue, notify, blame nobody |
+| `main` is broken | Base fails its own checks | Pause the queue, notify, blame nobody. An approver can queue one repair PR alone, and it lands only if its own full suite passes |
 | The PR broke it | Fails alone on a healthy base | Handover note |
 | Two PRs clash | Pass alone, fail together | Hold both, notify |
 | Flaky test | Fails, then passes on one retry | Block landing, mark `flaky` |
@@ -270,7 +270,7 @@ Order by importance plus one point per waiting day, then by enqueue time. Test o
 From v0.4, choose `k` from the failure rate per PR, not per batch. If 10% of PRs fail, about 34% of batches of 4 fail, so a limit on batch failures would switch between 1 and 4 again and again. Go down to `k = 1` above 12% and return to 4 below 8%. These limits are starting values for the evaluation. Failed batches cost extra runs.
 
 ```
-if base fails its own checks: pause, blame nobody
+if base fails its own checks: pause, blame nobody, accept only one repair PR
 build merge chain, eject text conflicts
 run full suite on the final commit
 if pass: land
@@ -503,6 +503,7 @@ Each one is an automated test.
 - **AC32.** A PR that changes `pit.yml` is held. After an approver acknowledges that head SHA, it is tested with its own version. A new head needs a new acknowledgement.
 - **AC33.** An approved `baseline` issue has active clauses without a linked PR.
 - **AC34.** No file in a PR or in the tested repository can change the approvers, the AI endpoint or the budget.
+- **AC35.** While `main` is broken, one repair PR chosen by an approver can land if its full suite passes. Nothing else can.
 
 ## 13. Demo and evaluation
 
