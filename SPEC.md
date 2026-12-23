@@ -174,7 +174,7 @@ The required suite of a commit is:
 
 It is computed again for every commit tested, including each prefix in the failure search. A check for a feature that is not in the commit is not part of its suite. Otherwise it would fail on `main`, and Pit would report a healthy `main` as broken.
 
-`pit.yml` in the user's repository says how to build and start the app and which address shows that it is ready. Pit reads it from `main`, so a PR cannot quietly change its own rules. A PR that adds or changes `pit.yml` is held until an approver uses `/pit ack` for that exact head SHA. It is then tested with its own version, because the old one may no longer start the app and an untested one could block every later PR. v1 supports one web app with an HTTP API.
+`pit.yml` in the user's repository says how to install, build and start the app, which services it needs (Postgres in v1), and which address shows that it is ready. Pit reads it from `main`, so a PR cannot quietly change its own rules. A PR that adds or changes `pit.yml` is held until an approver uses `/pit ack` for that exact head SHA. It is then tested with its own version, because the old one may no longer start the app and an untested one could block every later PR. v1 supports one web app with an HTTP API.
 
 ## 5. Scoring
 
@@ -401,7 +401,8 @@ Reasons: `REQUIREMENT_FAILURE`, `CROSS_PR_REQUIREMENT_FAILURE`, `TEXT_CONFLICT`,
 
 ## 10. Security
 
-- PR code runs as non-root, without secrets or internet access, with CPU, memory and time limits.
+- PR code is built and runs as non-root, without secrets or internet access, with CPU, memory and time limits.
+- Only one step may use the network: installing dependencies from the lockfile on `main`, with install scripts turned off. A PR that changes dependencies is held, and after an approver accepts it, its own lockfile is used the same way.
 - Checks call the app from a separate container. A PR cannot edit them or fake an exit code.
 - Changes to dependencies, CI files or test configuration are held for a person.
 - Disable git hooks and submodules when building candidates. Candidate branches must not trigger GitHub Actions.
@@ -504,6 +505,8 @@ Each one is an automated test.
 - **AC33.** An approved `baseline` issue has active clauses without a linked PR.
 - **AC34.** No file in a PR or in the tested repository can change the approvers, the AI endpoint or the budget.
 - **AC35.** While `main` is broken, one repair PR chosen by an approver can land if its full suite passes. Nothing else can.
+- **AC36.** The build and the running app cannot reach the internet, and install scripts from packages do not run.
+- **AC37.** A PR that gets new commits after the land intent lands only its tested head, is marked `partly_landed` if it stays open, and needs a new `/pit queue`.
 
 ## 13. Demo and evaluation
 
