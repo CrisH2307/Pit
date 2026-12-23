@@ -530,13 +530,13 @@ Pit ships in public releases, and each one is useful without the next. Days are 
 |---|---|---|
 | 1 | Landing spike, repository skeleton, CI, license | Landing design |
 | 2 to 3 | Schema, polling, jobs, one edited comment | AC1 to AC3, AC12, AC29 |
-| 4 to 5 | Clause drafts, approval, commands, AI client, budget, issue confidence | AC11, AC15, AC25, AC26, AC28 |
+| 4 to 5 | Clause drafts, approval, `Supersedes`, commands, AI client, budget, issue confidence | AC11, AC15, AC25, AC26, AC28, AC33, AC34 |
 | 6 | Baseline clauses, 6 labeled issues, model comparison, early warnings | AC16 |
 | 7 | **Release v0.1: early warnings.** Docker Compose, setup guide | AC30, and a friend installs it from the README alone |
-| 8 | Demo app, `pit.yml`, runner, trusted checks | AC10, AC13, AC27, AC32 |
-| 9 to 10 | One-PR queue, landing, superseding, crash recovery | AC4 to AC7 with `k = 1`, AC17, AC18, AC23, AC24, AC31 |
+| 8 | Demo app, `pit.yml`, runner, trusted checks | AC10, AC13, AC27, AC32, AC36 |
+| 9 to 10 | One-PR queue, landing, crash recovery, repair PR | AC4 to AC7 with `k = 1`, AC17, AC18, AC23, AC24, AC31, AC35, AC37. Also the queue part of AC11 |
 | 11 | **Release v0.2: safe merge queue** | A friend lands a real PR |
-| 12 | Clash scenarios and holds for waiting PRs | AC8, AC9 |
+| 12 | Inverted index, clash scenarios and holds for waiting PRs | AC8, AC9 |
 | 13 | Slack notifier, handover, importance and hazard | AC19, AC20, AC22 |
 | 14 | **Release v0.3: clash detection.** Small evaluation | AC14 |
 | Later | **v0.4:** batches, failure search in the queue, second AI level, full evaluation, technical difficulty | AC21, AC7 with batches |
