@@ -174,7 +174,7 @@ The required suite of a commit is:
 
 It is computed again for every commit tested, including each prefix in the failure search. A check for a feature that is not in the commit is not part of its suite. Otherwise it would fail on `main`, and Pit would report a healthy `main` as broken.
 
-`pit.yml` in the user's repository says how to build and start the app and which address shows that it is ready. Pit always reads it from `main`, never from a PR, so a PR cannot change its own rules. v1 supports one web app with an HTTP API.
+`pit.yml` in the user's repository says how to build and start the app and which address shows that it is ready. Pit reads it from `main`, so a PR cannot quietly change its own rules. A PR that adds or changes `pit.yml` is held until an approver uses `/pit ack` for that exact head SHA. It is then tested with its own version, because the old one may no longer start the app and an untested one could block every later PR. v1 supports one web app with an HTTP API.
 
 ## 5. Scoring
 
@@ -499,7 +499,7 @@ Each one is an automated test.
 - **AC29.** With webhooks off, polling alone finds a new issue and comments on it.
 - **AC30.** In warnings-only mode Pit never updates a branch, and a PR merged by a person activates its clauses.
 - **AC31.** With the target branch set to `qa`, Pit lands on `qa` and never touches `main`.
-- **AC32.** A PR that changes `pit.yml` is tested with the version on the target branch.
+- **AC32.** A PR that changes `pit.yml` is held. After an approver acknowledges that head SHA, it is tested with its own version. A new head needs a new acknowledgement.
 
 ## 13. Demo and evaluation
 
