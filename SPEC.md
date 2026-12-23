@@ -210,17 +210,26 @@ Cost controls:
 - Combine events for the same PR within 30 seconds. A new head cancels jobs for the old head.
 - Run cheap steps first: text conflict, rules, AI, then containers.
 - Cache AI results by model, prompt version and input hash. Cache test evidence by git tree, suite version and image digest.
-- Use two AI levels, described below.
+- Use two AI levels from v0.4, described below. Until then, use one tested model for everything.
 - Reserve AI budget before each call. When it is used up, record `not_run` and require a maintainer to acknowledge it.
 
-**Two-level AI.** A cheap model answers first. Call the stronger model when any of these is true:
+**AI provider.** Pit calls any OpenAI-compatible endpoint, set in the policy file. Users bring their own key. Issue and PR text goes to that provider, and the README must say so.
+
+- The policy file lists the allowed models. Always name one, never use automatic routing.
+- Read which model really answered, from the `X-Routed-Via` header or the `model` field. Store it with the result. An answer from a model that is not allowed, or from an unknown one, is `not_run`, never "no conflict".
+- After 45 seconds or an error, try one other allowed model, then record `not_run`.
+- The budget stops at 5 US dollars per month unless the user changes it.
+- A model is allowed only after it was tested on the labeled issues in section 13, counting missed conflicts and false warnings.
+- Free routers such as FreeLLMAPI are for development only. They can switch to a weaker model when a daily limit is reached, and their free tiers are not meant for production.
+
+**Two-level AI (v0.4).** A cheap model answers first. Call the stronger model when any of these is true:
 
 - the output does not match the schema
 - a quoted clause does not appear in the source text
 - the text touches deletion, money, login or personal data
 - the cheap model reports a possible conflict, which needs confirmation
 
-Never escalate on the model's own confidence. The dangerous error is a cheap model that wrongly says "clear", so the evaluation runs both levels on every item and counts these silent misses. Record provider, model and prompt version for each result. Free providers receive the text, so they are allowed only for public repositories, set in the policy file.
+Never escalate on the model's own confidence. The dangerous error is a cheap model that wrongly says "clear", so the evaluation runs both levels on every item and counts these silent misses. Record provider, model and prompt version for each result. Free providers are allowed only for public repositories, set in the policy file.
 
 **Rate limits.** One token bucket per destination: GitHub writes, Slack, each AI provider. Slack allows about one message per second per channel. When a bucket is empty the job returns to the queue with a later start time. It never sleeps while holding a lease. Always obey `Retry-After`.
 
@@ -426,11 +435,11 @@ Use a pattern only where it removes real complexity.
 |---|---|---|
 | Adapter | GitHub, Postgres, Slack, AI providers | Swap or fake the outside world |
 | Strategy | Queue ordering, AI level choice | Compare policies in the evaluation without changing the queue |
-| Decorator | Around the AI client: `Cache(RateLimit(Retry(client)))` | Each concern is separate and testable. A cache hit uses no rate limit |
+| Decorator | Around the AI client: `Cache(RateLimit(Fallback(client)))` | Each concern is separate and testable. A cache hit uses no rate limit |
 | Facade | `analysis.Run(issue)` | Callers do not know about index, cache, levels and storage |
 | Factory | One function that builds the AI client from config | One place knows the concrete types |
 
-With this order one rate-limit token covers a call and its retries, so keep retries at 1 and let the job queue handle longer waits.
+`Fallback` tries one other allowed model. With this order one rate-limit token covers a call and its fallback, so keep it at one and let the job queue handle longer waits.
 
 ### 11.2 Scaling plan
 
