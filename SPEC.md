@@ -128,7 +128,7 @@ An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remai
 3. A maintainer approves with `/pit approve <revision-hash>`. The hash prevents approving text that changed after it was read.
 4. Editing the issue creates a new unapproved revision and pauses linked PRs.
 5. A PR links with `Requirement: #12`. Without an approved requirement it cannot enter the queue.
-6. After landing, clauses stay active until an approver retires them. In warnings-only mode they become active when Pit sees that a person merged the linked PR.
+6. After landing, clauses stay active until an approver retires them. In warnings-only mode the approved revision becomes active when Pit sees that a person merged the linked PR, and the clauses it supersedes retire in the same transaction. A draft that nobody approved never becomes active. Clauses of an issue labelled `baseline` describe what already exists, so they become active when an approver approves them.
 7. To change an active clause, a new issue says `Supersedes: #12.2`. The old clause stays active until the new one lands, and both changes happen in one transaction. Retiring first would leave `main` unprotected, and retiring later would block the new PR.
 
 Each clause has zero or more **checks**: HTTP steps and assertions written as data and stored outside the repository being tested. Clauses without a check are shown as "not checked".
@@ -300,10 +300,10 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | Table | Key contents |
 |---|---|
 | `deliveries` | delivery ID (unique), event, payload, time |
-| `repos` | main SHA, queue status, policy version |
+| `repos` | target branch, its SHA, mode, queue status, policy version |
 | `work_items` | PR or issue number, state, `wanted_rev`, `done_rev` |
 | `snapshots` | item, number, head SHA, base SHA, body hash |
-| `requirements`, `clauses` | issue, revision hash, text, entities, approver, status |
+| `requirements`, `clauses` | issue, revision hash, text, entities, approver, status, superseded clause |
 | `checks` | clause, version, steps, assertions, source |
 | `jobs` | type, input hash, state, lease, fencing token, attempts, estimate |
 | `budgets` | period, limit, reserved, used |
@@ -497,9 +497,10 @@ Each one is an automated test.
 - **AC27.** Code from a fork is never fetched, built or run.
 - **AC28.** The same command comment, read ten times, acts once.
 - **AC29.** With webhooks off, polling alone finds a new issue and comments on it.
-- **AC30.** In warnings-only mode Pit never updates a branch, and a PR merged by a person activates its clauses.
+- **AC30.** In warnings-only mode Pit never updates a branch, and a PR merged by a person activates only approved clauses and retires the ones they supersede.
 - **AC31.** With the target branch set to `qa`, Pit lands on `qa` and never touches `main`.
 - **AC32.** A PR that changes `pit.yml` is held. After an approver acknowledges that head SHA, it is tested with its own version. A new head needs a new acknowledgement.
+- **AC33.** An approved `baseline` issue has active clauses without a linked PR.
 
 ## 13. Demo and evaluation
 
