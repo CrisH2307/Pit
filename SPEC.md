@@ -4,7 +4,7 @@ Owner: CrisH2307. Status: ready for planning. Target: 14 working days.
 
 **Changes in v1.1:** early warnings on issues that block at queue time, Slack notifications, two-level AI, scaling plan, design patterns. The web page moved out of the MVP.
 
-**Words used here.** `main` means the target branch. It is a setting, so a repository that merges into `qa` first can use Pit on `qa`. An **approver** is a person named in the policy file.
+**Words used here.** `main` means the target branch. It is a setting, so a repository that merges into `qa` first can use Pit on `qa`. An **approver** is a person named in the policy file, and "maintainer" means the same person.
 
 ## 1. What we are building
 
@@ -99,7 +99,7 @@ Do not use the pull request merge endpoint. It can check the PR head but not the
 3. Fetch `main`, PR heads, PR states and requirement text again.
 4. In one transaction: lock the repository row, recheck all inputs, check that no member has an open early warning, insert a `land_intent`.
 5. Update `main` to the tested SHA using the update-reference API with `force=false`. GitHub rejects this if it is not a fast-forward.
-6. Read `main` back. Record the landing and activate its requirements in one transaction.
+6. Read `main` back. In one transaction, record the landing, activate its requirements and retire the clauses they supersede.
 
 | Event | Response |
 |---|---|
