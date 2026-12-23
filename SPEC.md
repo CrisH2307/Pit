@@ -4,6 +4,8 @@ Owner: CrisH2307. Status: ready for planning. Target: 14 working days.
 
 **Changes in v1.1:** early warnings on issues that block at queue time, Slack notifications, two-level AI, scaling plan, design patterns. The web page moved out of the MVP.
 
+**Words used here.** `main` means the target branch. It is a setting, so a repository that merges into `qa` first can use Pit on `qa`. An **approver** is a person named in the policy file.
+
 ## 1. What we are building
 
 **One sentence:** a GitHub App and merge queue that checks whether pull requests meet their approved requirements, alone and together, and merges only the exact commit it tested.
@@ -30,26 +32,30 @@ Owner: CrisH2307. Status: ready for planning. Target: 14 working days.
 - G5. People hear about decisions that need them in Slack, without noise.
 - G6. Failed work returns with a handover note that a person or agent can act on.
 
-**Non-goals for v1:** proving code is correct, writing fixes, several repositories, running code from strangers, testing several candidates in parallel, squash or rebase merges, cloud hosting, a web page, email, Redis, sharding, a CDN, architecture rules.
+**Non-goals for v1:** proving code is correct, writing fixes, several repositories, running code from forks, testing several candidates in parallel, squash or rebase merges, a service hosted by us, a web page, email, Redis, sharding, a CDN, architecture rules.
 
 ## 2. Architecture
 
 ```
-GitHub --webhooks--> engine (Go) <------> Postgres
-                       |   |
-                       |   +--> analyzer (Python)  extracts clauses, suggests clashes
-                       +------> runner (Go)        runs PR code in containers
+GitHub <--polling--- engine (Go) <------> Postgres
+   |                   |   |
+   +--webhooks-------->|   +--> AI provider        drafts clauses, suggests clashes
+      (optional)       +------> runner (Go)        runs PR code in containers
                        +------> Slack              one-way notifications
 ```
 
 | Part | Language | Quality attribute it serves | Allowed to do |
 |---|---|---|---|
 | engine | Go | Safe concurrency, race detector, single binary | The only writer to Postgres and GitHub |
-| runner | Go | Isolation | Holds Docker access, never holds GitHub credentials |
-| analyzer | Python | Best parsing and AI libraries | Stateless. No database or GitHub access |
+| analyzer | Go package inside the engine | One program to install. The AI cache, limits and budget stay in one place | Text in, checked JSON out. No database or GitHub access |
+| runner | Go | Isolation | Holds Docker access, never holds GitHub credentials. The engine sends it a source archive with each job |
 | Postgres | SQL | Strong consistency, durability | One store for state, jobs, cache and audit |
 
 TypeScript is used by the demo app, and by the web page after the MVP.
+
+**How people run it:** each user runs Pit on their own computer with Docker Compose, with their own GitHub App and their own AI key. Nothing needs a public address.
+
+**Warnings-only mode** is the default. Pit reads issues and PRs and writes only comments and check runs. It never updates a branch and never runs code. Merging by Pit must be turned on, and needs the rulesets in section 3.3.
 
 **Why no Redis or Kafka:** a second store could disagree with the first. At this size Postgres handles the queue, and job changes share a transaction with state changes.
 
@@ -67,11 +73,14 @@ These rules must never be broken.
 
 ### 3.1 Receiving events
 
+**Polling is the main input.** The engine compares GitHub with the database at startup and every 60 seconds, and requests a refresh job for each difference. This repairs lost events and works on a computer with no public address.
+
+**Webhooks are optional** and only make Pit react faster. When they are on:
+
 1. Verify the webhook signature.
 2. In one transaction, save the delivery (unique on `X-GitHub-Delivery`) and request a refresh job.
 3. Return 202 within 1 second. GitHub marks a delivery failed after 10 seconds and does not retry it.
-4. The job fetches current state from GitHub. The payload is only a hint, so duplicates and wrong order do no harm.
-5. A reconciler compares GitHub with the database at startup and every 60 seconds, which repairs lost events.
+In both cases the job fetches current state from GitHub. A payload is only a hint, so duplicates and wrong order do no harm.
 
 If an event arrives while a refresh is running, the refresh must run again. Use `wanted_rev` and `done_rev` counters per object.
 
