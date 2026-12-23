@@ -53,7 +53,9 @@ func TestRunUsesLogLevel(t *testing.T) {
 }
 
 func TestRunRejectsUnknownLogLevel(t *testing.T) {
-	err := run(t.Context(), env("loud"), &bytes.Buffer{})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // If the level is accepted by mistake, run returns instead of waiting.
+	err := run(ctx, env("loud"), &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "PIT_LOG_LEVEL") {
 		t.Fatalf("run() = %v, want an error that names PIT_LOG_LEVEL", err)
 	}
