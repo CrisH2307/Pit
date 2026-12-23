@@ -501,44 +501,68 @@ Each one is an automated test.
 
 ## 13. Demo and evaluation
 
-Demo repository: a small invoicing app with an HTTP API and Postgres.
+Demo repository: a small invoicing app with an HTTP API and Postgres. It is public and separate from this one.
+
+The work is split. The baseline clauses and 6 issues are written before the detector in v0.1, and the first PRs before the runner in v0.2. v0.3 ships with a small evaluation of the three clashes. The full comparison below comes with v0.4.
 
 Label 20 PRs before building the detector: 6 clean, 4 that break their own requirement, 2 with a text conflict, 6 forming three requirement clashes, 1 that tampers with tests, 1 with prompt injection. Some clean PRs must share tables so false alarms can appear. Write checks from the requirements before writing the PRs. Keep one clash hidden while tuning prompts. Seed about 10 baseline clauses, and write 6 issues: 3 that conflict with a baseline clause and 3 that share a topic but do not conflict.
 
 Compare four setups on the same PRs in three arrival orders: per-PR CI only, one-at-a-time queue, Pit without AI, full Pit.
 
+This is 4 setups, 20 PRs and 3 orders, so 240 PR passes. Run them against a fake GitHub with the real runner, plus one live run, to stay inside GitHub's write limits.
+
 Report raw counts: conflicts caught at issue time and at queue time, false warnings, cheap-model silent misses, broken requirements missed, false holds, container minutes, AI tokens, time to merge. Twenty prepared PRs show that the design works. They do not prove general accuracy.
 
 ## 14. Milestones
 
+Pit ships in public releases, and each one is useful without the next. Days are working days.
+
 | Days | Deliver | Proves |
 |---|---|---|
-| 1 | Spike: App updates a protected `main` by SHA, PR shows as merged, stale base is rejected | Landing design |
-| 2 to 4 | Schema, webhooks, reconciler, jobs, bot comment | AC1 to AC3, AC12 |
-| 5 to 7 | Runner, trusted checks, one-PR queue, crash recovery | AC4 to AC7, AC10 |
-| 8 to 9 | Requirements, approval, scores, handover, two-level AI | AC11, AC13, AC15, AC21 |
-| 10 | Inverted index and early warnings on issues | AC16 to AC18 |
-| 11 | Clash scenarios and holds for waiting PRs | AC8, AC9 |
-| 12 | Slack notifier, batches and failure search | AC19, AC20, AC22, AC7 again |
-| 13 to 14 | Evaluation and demo | AC14 |
+| 1 | Landing spike, repository skeleton, CI, license | Landing design |
+| 2 to 3 | Schema, polling, jobs, one edited comment | AC1 to AC3, AC12, AC29 |
+| 4 to 5 | Clause drafts, approval, commands, AI client, budget, issue confidence | AC11, AC15, AC25, AC26, AC28 |
+| 6 | Baseline clauses, 6 labeled issues, model comparison, early warnings | AC16 |
+| 7 | **Release v0.1: early warnings.** Docker Compose, setup guide | AC30, and a friend installs it from the README alone |
+| 8 | Demo app, `pit.yml`, runner, trusted checks | AC10, AC13, AC27, AC32 |
+| 9 to 10 | One-PR queue, landing, superseding, crash recovery | AC4 to AC7 with `k = 1`, AC17, AC18, AC23, AC24, AC31 |
+| 11 | **Release v0.2: safe merge queue** | A friend lands a real PR |
+| 12 | Clash scenarios and holds for waiting PRs | AC8, AC9 |
+| 13 | Slack notifier, handover, importance and hazard | AC19, AC20, AC22 |
+| 14 | **Release v0.3: clash detection.** Small evaluation | AC14 |
+| Later | **v0.4:** batches, failure search in the queue, second AI level, full evaluation, technical difficulty | AC21, AC7 with batches |
 
-**If late, cut in this order:** batching (keep `k = 1`), the second AI level (use the stronger model only), AI clash scenarios (use maintainer-written ones). Never cut landing safety or early warnings.
+**Day 1 spike.** Use a throwaway public repository owned by a personal account.
+
+1. The App moves a protected `main` to a chosen SHA.
+2. An old candidate is rejected after `main` moves.
+3. The PR shows as merged after its commits reach `main`.
+4. Record what happens to a PR that has newer commits.
+5. A push to `refs/pit/candidate/1` does not start GitHub Actions.
+6. The App cannot force push.
+
+If 1 or 2 fails, redesign landing before v0.2. v0.1 does not depend on it.
+
+**If late,** move the next release. Do not cut tests, landing safety or early warnings. If v0.3 must shrink, use scenarios written by a maintainer instead of AI scenarios.
 
 **After the MVP:** web page, "check my draft" command, Slack buttons, architecture rules as a clause type, several repositories.
 
-**Working method per milestone:** research (facts and risks in a short note), plan (tasks linked to AC numbers), owner approval, implement in small commits, then show the passing AC tests.
+**Working method per milestone:** a short design note (facts, risks, tasks linked to AC numbers), owner approval, acceptance test first, small commits, one PR per task into `qa` with two reviews, then the owner merges or says yes. `AGENTS.md` has the full rules.
 
 ## 15. Risks
 
 1. **Highest: the AI may miss a clash.** Then every check passes and a broken combination merges. R1 proves the commit was tested, not that the tests were enough. Mitigation: foreign-key matching, visible unexamined pairs, maintainer scenarios, and measuring misses.
-2. **The App may not be able to update a protected `main`.** GitHub documents fast-forward reference updates and marks PRs merged when their commits reach the base branch, but the ruleset bypass is untested here. Day 1 settles it. If it fails, stop and redesign landing before building more.
+2. **The App may not be able to update a protected `main`.** GitHub documents fast-forward reference updates and marks PRs merged when their commits reach the base branch, but the ruleset bypass is untested here. GitHub's documentation allows Apps to bypass rulesets but does not mention personal accounts. Day 1 settles it. If it fails, redesign landing before building v0.2.
 3. **Approval may feel slow.** Mitigation: drafted clauses, one command to approve.
-4. **Scope is tight for 14 days.** Use the cut order above.
+4. **Scope is tight for 14 days**, and two reviews per PR take time. Move releases as described above.
 5. **Too many false warnings.** People will dismiss without reading, and blocking will feel unfair. Mitigation: require quotes, confirm with the stronger model, report the false warning count.
+6. **The AI provider may answer with a weaker model.** Mitigation: allowed models only, the real model stored with each result, `not_run` instead of a guess.
 
 ## 16. Decisions for the owner
 
 **Decided on 2026-12-21:** early warnings warn first and block when the PR is ready to ship. Slack is the notification channel. The web page is after the MVP.
+
+**Decided on 2026-12-23:** early warnings are the first public release and the merge queue follows. The analyzer is written in Go inside the engine. Any OpenAI-compatible AI provider works, with a limit of 5 to 10 per month. PRs go into `qa`.
 
 Defaults below are used unless changed.
 
@@ -547,4 +571,6 @@ Defaults below are used unless changed.
 | Batch size | 4 | 1: simpler, more CI minutes when PRs are healthy |
 | Confirmed clash | Hold both | Let the more important PR through: faster, but the tool makes a product decision |
 | Unapproved requirement | Block the queue | Warn only: easier adoption, weaker guarantee |
-| Demo app language | TypeScript | Python: one less toolchain near the analyzer |
+| Demo app language | TypeScript | Go: one language for everything, but it tests Pit less like a user's repository |
+| License | MIT | Apache 2.0: adds a patent grant, longer text |
+| Repositories supported in v0.2 | Public, one web app with an HTTP API | Other kinds: need a new type of check |
