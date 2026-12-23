@@ -36,7 +36,7 @@ The App has no administration or workflows permission and no webhook.
 |---|---|---|
 | 0. The protection is real | The owner pushes one new commit on top of `main` | GitHub rejects it because of `restrict-updates` |
 | 1. The App can land | The App builds a merge commit for PR 1 and updates `main` to it with `force=false` | `main` is exactly that SHA |
-| 2. Old candidates fail | Build candidates for PR 2 and PR 3 on the same base. Land PR 2, then try PR 3 | GitHub answers that it is not a fast-forward, and `main` does not move. This proves the API and the ruleset together |
+| 2. Old candidates fail | Build candidates for PR 2 and PR 3 on the same base. Land PR 2, then try PR 3 | GitHub names either a non-fast-forward update or the force push rule, and `main` does not move. The ADR records which one |
 | 3. PRs show as merged | Read PR 1 and PR 2 every few seconds for up to 2 minutes | GitHub reports both as merged. The time is recorded |
 | 4. PR with newer commits | Build a candidate for PR 4, push one more commit to PR 4, then land the candidate and wait 2 minutes | Recorded only. The spec expects the PR to stay open (`partly_landed`) |
 | 5. Candidates do not start Actions | The App pushes one new commit, which contains the workflow, to a normal branch. Then it pushes the same commit to a candidate ref that does not exist yet, and reads the ref back | The branch starts a run. No run names the candidate ref within 2 minutes |
@@ -82,7 +82,7 @@ Other folders from section 11 of the spec appear when they have code. Empty pack
 1. `[DEV REVIEW]` Landing result: `docs/adr/0001-landing.md`, and changes to `SPEC.md` if a check fails.
 2. Skeleton, CI, license and `AGENTS.md`.
 
-This note has its own PR before both. No acceptance criterion is finished on day 1. The landing test prepares AC4 to AC6 and AC37. The two PRs share no files, so they can be reviewed in any order.
+This note has its own PR before both. No acceptance criterion is finished on day 1. The landing test prepares AC4 and AC37. The two PRs share no files, so they can be reviewed in any order.
 
 ## Not on day 1
 
