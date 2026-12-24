@@ -133,7 +133,11 @@ func (p *pit) mustHaveOne(number int) githubtest.Comment {
 	if err != nil {
 		p.Fatal(err)
 	}
-	if want := comment.Text(comment.View{Snapshot: snap, Drafting: drafting, Requirement: r}); own[0].Body != want {
+	links, err := p.runner.Store.Links(p.Context(), id)
+	if err != nil {
+		p.Fatal(err)
+	}
+	if want := comment.Text(comment.View{Snapshot: snap, Drafting: drafting, Requirement: r, Links: links}); own[0].Body != want {
 		p.Fatalf("the comment is not current\n got %q\nwant %q", own[0].Body, want)
 	}
 	return own[0]

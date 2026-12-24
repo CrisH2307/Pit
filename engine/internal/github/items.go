@@ -37,7 +37,7 @@ func (i issue) item() domain.Item {
 		Title: clean(i.Title), Body: clean(i.Body), Author: i.User.Login,
 	}
 	if it.IsPR && i.PullRequest.MergedAt != nil {
-		it.State = domain.Merged
+		it.State, it.MergedAt = domain.Merged, *i.PullRequest.MergedAt
 	}
 	return it
 }

@@ -173,7 +173,7 @@ func merge(items, more []domain.Item) []domain.Item {
 }
 
 // Refresh reads the current content of an item and saves it. If it changed, the comment must change too. A new
-// text of an issue also needs a new draft.
+// text of an issue also needs a new draft, and a merge can make clauses active.
 func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
 		number, err := db.Number(ctx, j.WorkItemID)
@@ -183,6 +183,13 @@ func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 		it, err := gh.Item(ctx, number)
 		if err != nil {
 			return nil, err
+		}
+		// An issue can have changed just before the merge.
+		now := map[int]domain.Item{}
+		if it.State == domain.Merged {
+			if now, err = named(ctx, gh, db, j.WorkItemID, it); err != nil {
+				return nil, err
+			}
 		}
 		return func(tx pgx.Tx) error {
 			changed, err := store.SaveItem(ctx, tx, j.WorkItemID, it)
@@ -194,8 +201,34 @@ func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 				if err := store.RequestLater(ctx, tx, j.WorkItemID, store.Draft, 0); err != nil {
 					return err
 				}
+				if err := store.ShowRequirement(ctx, tx, j.WorkItemID); err != nil {
+					return err
+				}
+			}
+			if changed.Merged {
+				if err := store.Landed(ctx, tx, j.WorkItemID, it, now); err != nil {
+					return err
+				}
 			}
 			return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 		}, nil
 	}
+}
+
+// named reads the issues that a pull request names, if its merge is new.
+func named(ctx context.Context, gh GitHub, db *store.Store, workItemID int64, pr domain.Item) (map[int]domain.Item, error) {
+	if snap, err := db.Snapshot(ctx, workItemID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	} else if err == nil && snap.State == domain.Merged {
+		return nil, nil
+	}
+	issues := map[int]domain.Item{}
+	for _, number := range domain.Links(pr.HTML) {
+		it, err := gh.Item(ctx, number)
+		if err != nil {
+			return nil, err
+		}
+		issues[number] = it
+	}
+	return issues, nil
 }

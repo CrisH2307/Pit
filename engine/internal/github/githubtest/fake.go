@@ -121,8 +121,12 @@ func (s *Server) Edit(number int, change func(*domain.Item)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if it, ok := s.items[number]; ok {
+		was := it.State
 		change(&it.Item)
 		s.touch(it)
+		if it.State == domain.Merged && was != domain.Merged {
+			it.MergedAt = it.updated
+		}
 	}
 }
 
@@ -207,7 +211,9 @@ func (s *Server) Items() (list []domain.Item) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, it := range s.items {
-		list = append(list, it.Item)
+		one := it.Item
+		one.MergedAt = time.Time{} // Pit does not keep it with the item.
+		list = append(list, one)
 	}
 	slices.SortFunc(list, func(a, b domain.Item) int { return a.Number - b.Number })
 	return list
@@ -522,7 +528,7 @@ func issueMap(it *item) map[string]any {
 	if it.IsPR {
 		pr := map[string]any{"merged_at": nil}
 		if it.State == domain.Merged {
-			pr["merged_at"] = it.updated
+			pr["merged_at"] = it.MergedAt
 		}
 		m["pull_request"] = pr
 	}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/CrisH2307/Pit/engine/internal/ai"
+	"github.com/CrisH2307/Pit/engine/internal/approval"
 	"github.com/CrisH2307/Pit/engine/internal/command"
 	"github.com/CrisH2307/Pit/engine/internal/comment"
 	"github.com/CrisH2307/Pit/engine/internal/draft"
@@ -105,7 +106,7 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 			store.Comment: comment.Write(gh, db),
 			store.Check:   comment.Check,
 
-			store.RunCommands: command.Run(db, rules.IsApprover, nil),
+			store.RunCommands: command.Run(gh, db, rules.IsApprover, approval.Commands),
 		},
 	}
 	parts.Go(func() { runner.Run(ctx) })

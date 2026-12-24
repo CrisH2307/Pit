@@ -126,11 +126,11 @@ An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remai
 
 1. The analyzer drafts clauses and lists what is unclear: actor, trigger, outcome, limits, example. If the issue has a list below a heading `Requirements`, these are the clauses and no AI is asked. Pit reads the HTML that GitHub makes out of the text and not the Markdown, so hidden text such as an HTML comment is left out. A ticked box is not a new text, but another picture or another address of a link is. An issue from before Pit's first scan is read after its next edit, or when it is opened again. If Pit cannot make a draft, the comment says "Not analysed" and why.
 2. The bot asks specific questions, such as "Should invoices survive account deletion?"
-3. A maintainer approves with `/pit approve <revision-hash>`. The hash prevents approving text that changed after it was read.
-4. Editing the issue creates a new unapproved revision and pauses linked PRs.
-5. A PR links with `Requirement: #12`. Without an approved requirement it cannot enter the queue.
-6. After landing, clauses stay active until an approver retires them. In warnings-only mode the approved revision becomes active when Pit sees that a person merged the linked PR, and the clauses it supersedes retire in the same transaction. A draft that nobody approved never becomes active. Clauses of an issue labelled `baseline` describe what already exists, so they become active when an approver uses `/pit approve <revision-hash> baseline`. The label alone does nothing, because people who are not approvers may be able to add it.
-7. To change an active clause, a new issue says `Supersedes: #12.2`. The old clause stays active until the new one lands, and both changes happen in one transaction. Retiring first would leave `main` unprotected, and retiring later would block the new PR.
+3. A maintainer approves with `/pit approve <code>`. The code is random and stored with the exact text, so nobody can approve a text that changed after it was read. A hash would allow a trick: the author prepares two texts with the same short hash. Before Pit saves the approval, it reads the issue again.
+4. Editing the issue creates a new unapproved revision and pauses linked PRs. After its clauses were active, an edit changes nothing, so `#12.2` always means the same words.
+5. A PR links with a line `Requirement: #12`. A line in code or in a quote does not count. The links of a merged PR are fixed when Pit first sees the merge. Without an approved requirement it cannot enter the queue.
+6. After landing, clauses stay active until an approver retires them. In warnings-only mode the approved revision becomes active when Pit sees that a person merged the linked PR, and the clauses it supersedes retire in the same transaction. The time of the approve command and the time of the merge decide which one was first, not the order in which Pit sees them. Before that, Pit reads the issue again, so an edit just before the merge counts. A draft that nobody approved never becomes active. Clauses of an issue labelled `baseline` describe what already exists, so they become active when an approver uses `/pit approve <code> baseline`. The label alone does nothing, because people who are not approvers may be able to add it.
+7. To change an active clause, a new issue has a line `Supersedes: #12.2`. The draft shows the old words, and only one approved issue at a time can replace a clause. The old clause stays active until the new one lands, and both changes happen in one transaction. Retiring first would leave `main` unprotected, and retiring later would block the new PR.
 
 Each clause has zero or more **checks**: HTTP steps and assertions written as data and stored outside the repository being tested. Clauses without a check are shown as "not checked".
 
@@ -305,7 +305,8 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `repos` | name, times of the first and the last poll, target branch. Later: its SHA, mode, queue status, policy version |
 | `work_items` | PR or issue number |
 | `snapshots` | item, number of the snapshot, PR or issue, state, title, body, HTML of the body, author, head SHA, base branch, time. Later: base SHA |
-| `requirements`, `clauses` | issue, revision, hash of the text, clauses, questions, fields that are present, or the reason why there is no draft. Later: entities, approver, status, superseded clause |
+| `requirements`, `clauses` | issue, revision, hash of the text, clauses, questions, fields that are present, or the reason why there is no draft, code, approver, times of approval and activation, time and reason of the retirement. Later: entities |
+| `replacements`, `links` | the clauses that a requirement supersedes. The issues that a PR names, and when it was merged into the target branch |
 | `checks` | clause, version, steps, assertions, source |
 | `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
 | `runs`, `check_results` | SHA, tree, image, suite version, result, log location, seconds |

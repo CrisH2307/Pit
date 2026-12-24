@@ -1,0 +1,117 @@
+// Package approval holds the commands that decide which clauses count.
+package approval
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/CrisH2307/Pit/engine/internal/command"
+	"github.com/CrisH2307/Pit/engine/internal/domain"
+	"github.com/CrisH2307/Pit/engine/internal/store"
+)
+
+// Commands is what an approver can write.
+var Commands = map[string]command.Func{"approve": approve, "retire": retire}
+
+const (
+	approveForm = "Write `/pit approve <code>` with the code from this comment. Add `baseline` for something that already exists."
+	retireForm  = "Write `/pit retire #12.2 <reason>` with the number of an active clause."
+	maxReason   = 500
+)
+
+func approve(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+	words := strings.Fields(strings.ToLower(c.Args))
+	baseline := len(words) == 2 && words[1] == "baseline"
+	switch {
+	case c.Now.IsPR:
+		return "Approve on the issue, not on the pull request.", nil
+	case c.Now.State == domain.Gone:
+		return "This issue does not exist any more.", nil
+	case len(words) != 1 && !baseline:
+		return "Nothing was approved. " + approveForm, nil
+	}
+	if err := store.LockClauses(ctx, tx); err != nil {
+		return "", err
+	}
+	r, err := store.CurrentRequirement(ctx, tx, c.WorkItemID)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case r == nil || r.Code == "":
+		return "Nothing was approved, because this issue has no draft.", nil
+	case r.Active:
+		return "Nothing was approved, because the clauses of this issue were already active. To change one, open a new issue with a line like `Supersedes: #12.2`.", nil
+	case words[0] != r.Code:
+		return "Nothing was approved, because this is not the code of the newest draft. Read the draft again and use its code.", nil
+	}
+	if same, err := store.SameText(ctx, tx, c.WorkItemID, r, &c.Now); err != nil {
+		return "", err
+	} else if !same {
+		return "Nothing was approved, because the issue changed after this draft. Pit makes a new draft.", nil
+	}
+	for _, old := range r.Replaces {
+		now, err := store.ActiveClause(ctx, tx, c.WorkItemID, old.ClauseRef)
+		if err != nil {
+			return "", err
+		}
+		if now == nil || *now != old {
+			return fmt.Sprintf("Nothing was approved, because clause %s is not active any more. Remove it from the line `Supersedes:`.", old.ClauseRef), nil
+		}
+	}
+	other, err := store.OtherReplacement(ctx, tx, r)
+	if err != nil {
+		return "", err
+	}
+	if other != 0 {
+		return fmt.Sprintf("Nothing was approved, because the approved requirement #%d already replaces one of the same clauses. If that issue is not needed any more, change its text, which ends its approval.", other), nil
+	}
+
+	if !r.Approved {
+		if err := store.Approve(ctx, tx, c.WorkItemID, r, c.Actor, c.Created); err != nil {
+			return "", err
+		}
+	}
+	done := fmt.Sprintf("Approved the draft `%s`", r.Code)
+	if baseline {
+		return done + " as baseline, which made its clauses active.", store.Activate(ctx, tx, c.WorkItemID, r)
+	}
+	pr, merged, err := store.LandedPR(ctx, tx, c.WorkItemID)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case pr == 0:
+		return done + ".", nil
+	case !c.Created.After(merged): // Pit saw the merge first, but the approval was earlier.
+		return fmt.Sprintf("%s. Pull request #%d was merged after that, which made its clauses active.", done, pr),
+			store.Activate(ctx, tx, c.WorkItemID, r)
+	}
+	return fmt.Sprintf("%s, but pull request #%d was merged before that, so its clauses did not become active. "+
+		"If the pull request did what they say, write `/pit approve %s baseline`.", done, pr, r.Code), nil
+}
+
+func retire(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+	name, reason, _ := strings.Cut(c.Args, " ")
+	ref, ok := domain.ParseClauseRef(name)
+	if !ok || reason == "" {
+		return "Nothing was retired. " + retireForm, nil
+	}
+	if len(reason) > maxReason {
+		return fmt.Sprintf("Nothing was retired, because the reason is longer than %d bytes.", maxReason), nil
+	}
+	if err := store.LockClauses(ctx, tx); err != nil {
+		return "", err
+	}
+	found, err := store.Retire(ctx, tx, c.WorkItemID, ref, reason)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return fmt.Sprintf("Nothing was retired, because %s is not an active clause.", ref), nil
+	}
+	return fmt.Sprintf("Clause %s is retired.", ref), nil
+}
