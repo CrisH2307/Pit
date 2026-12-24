@@ -302,11 +302,11 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 |---|---|
 | `deliveries` | delivery ID (unique), event, item number, time. The payload is not kept, because it is only a hint |
 | `repos` | target branch, its SHA, mode, queue status, policy version |
-| `work_items` | PR or issue number, state |
+| `work_items` | PR or issue number |
 | `snapshots` | item, number, state, title, body, head SHA. Later: base SHA |
 | `requirements`, `clauses` | issue, revision hash, text, entities, approver, status, superseded clause |
 | `checks` | clause, version, steps, assertions, source |
-| `jobs` | one row per item and type: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
+| `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
 | `budgets` | period, limit, reserved, used |
 | `runs`, `check_results` | SHA, tree, image, suite version, result, log location, seconds |
 | `analyses`, `scores`, `pair_findings` | input hash, model, prompt version, output, reasons |
