@@ -646,3 +646,28 @@ func TestPollFillsInAnUnknownBaseBranch(t *testing.T) {
 		t.Fatalf("base branch = %q", got)
 	}
 }
+
+func TestOnlyANewTextOfAnIssueNeedsADraft(t *testing.T) {
+	p := start(t)
+	p.fake.Open("old", false)
+	p.poll(true)
+	n, change := p.fake.Open("new", false), p.fake.Open("a change", true)
+	drafts := func(want int) {
+		t.Helper()
+		p.poll(false)
+		p.work()
+		if got := p.count(`SELECT coalesce(sum(wanted_rev), 0)::int FROM jobs WHERE kind = 'draft'`); got != want {
+			t.Fatalf("%d requests for a draft, want %d", got, want)
+		}
+	}
+	drafts(1) // not for the pull request and not for the old issue
+	p.fake.Edit(n, func(it *domain.Item) { it.Body = "- [ ] a box" })
+	p.fake.Edit(change, func(it *domain.Item) { it.Body = "a text" })
+	drafts(2)
+	p.fake.Edit(n, func(it *domain.Item) { it.Body = "- [x] a box" })
+	drafts(2)
+	p.fake.Edit(n, func(it *domain.Item) { it.State = domain.Closed })
+	drafts(2)
+	p.fake.Edit(1, func(it *domain.Item) { it.Title = "old, but edited" })
+	drafts(3)
+}
