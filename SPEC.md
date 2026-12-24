@@ -301,9 +301,9 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | Table | Key contents |
 |---|---|
 | `deliveries` | delivery ID (unique), event, item number, time. The payload is not kept, because it is only a hint |
-| `repos` | name, time of the last poll. Later: target branch, its SHA, mode, queue status, policy version |
+| `repos` | name, times of the first and the last poll, target branch. Later: its SHA, mode, queue status, policy version |
 | `work_items` | PR or issue number |
-| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, head SHA, time. Later: base SHA |
+| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, head SHA, base branch, time. Later: base SHA |
 | `requirements`, `clauses` | issue, revision hash, text, entities, approver, status, superseded clause |
 | `checks` | clause, version, steps, assertions, source |
 | `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
@@ -315,7 +315,7 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `notifications` | event ID, channel, state, attempts, sent time |
 | `candidates`, `candidate_members` | base SHA, order, head SHAs, prefix SHAs, result |
 | `land_intents` | candidate, target SHA, state |
-| `commands` | comment ID (unique), command, actor, result |
+| `commands` | comment ID (unique), text as first read, actor, if it was edited, result |
 | `decisions` | actor, action, reason, evidence IDs, time |
 | `handovers` | target, revision, body, delivery state. Pit's comments have no table: each run reads the real ones from GitHub |
 
@@ -323,7 +323,7 @@ Constraints: unique delivery ID, one open `land_intent` per repository, one acti
 
 ## 8. Bot behaviour
 
-One comment per issue or PR, edited in place and found by a hidden marker. When inputs change it first shows "Rechecking". A comment never keeps an older revision: GitHub has no "write only if unchanged", so a slow request can put an old text or a second comment there for a short time. Pit looks again about 90 seconds after each write and repairs both. Pit does not start a comment on something that is already closed. If somebody edits the hidden marker away, Pit no longer knows that comment and writes a new one.
+One comment per issue or PR, edited in place and found by a hidden marker. When inputs change it first shows "Rechecking". A comment never keeps an older revision: GitHub has no "write only if unchanged", so a slow request can put an old text or a second comment there for a short time. Pit looks again about 90 seconds after each write and repairs both. Pit does not start a comment on something that is already closed, except to answer a command. If somebody edits the hidden marker away, Pit no longer knows that comment and writes a new one.
 
 ```
 Pit: HOLD   (head a1b2c3, requirement #12 rev 3)
@@ -341,7 +341,7 @@ Next: a maintainer decides whether invoices survive deletion
 
 Also publish a check run on the head SHA.
 
-Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`. Only approvers may use them, and the policy file lists the approvers. Check this when the command runs, not when it arrives. Store the comment ID, so one comment never acts twice. A program that uses an approver's own GitHub account cannot be told apart from that person. `ack` and `dismiss` need a reason and expire when inputs change. Edited comments are ignored as commands.
+Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`. Only approvers may use them, and the policy file lists the approvers. Check this when the command runs, not when it arrives. Store the comment ID, so one comment never acts twice. A program that uses an approver's own GitHub account cannot be told apart from that person. `ack` and `dismiss` need a reason and expire when inputs change. A comment that was already edited when Pit first reads it does not run, because other people can edit it too. An approver is told to write a new one. Pit does not answer people who are not approvers.
 
 ### 8.1 Slack notifications
 
