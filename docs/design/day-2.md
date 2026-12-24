@@ -46,7 +46,7 @@ comment job: find Pit's comment -> create or edit it
 - At startup and once per hour, compare the full list of numbers with the database, because a deleted issue does not appear as a change. A missing item is marked `gone` only after GitHub says so for that item and the repository itself is still readable.
 - This is a few requests per minute. An App may send at least 5,000 per hour.
 
-**The quiet first scan.** If a repository has no saved time, the scan is the first one. It writes the snapshots straight from the list and saves the time in the same transaction. A crash before that starts the scan again. Every later difference is a normal change.
+**The quiet first scan.** If a repository has no saved time, the scan is the first one. It writes the snapshots straight from the list and saves the time in the same transaction. A crash before that starts the scan again. Every later difference is a normal change. One exception: an item that already has Pit's own comment gets a comment job in the same transaction, because the database may have been lost while the item changed.
 
 **Webhooks** are off unless a secret is set. The handler checks the signature, then saves the delivery and requests the refresh in one transaction. Polling and webhooks use the same refresh job.
 
@@ -73,7 +73,7 @@ Tests use a real Postgres and a fake GitHub server. If the database is missing, 
 | AC1 | Send one signed delivery 10 times in parallel. There is one delivery row and one job, `wanted_rev` rose by exactly 1, and the job ran once. An eleventh copy after that starts nothing |
 | AC2 | Create random changes. Shuffle, drop and repeat the events, some during a running job. The fake GitHub uses real pages, changes items between pages, has a different clock, deletes an issue and fails for a long time. After it recovers, the database equals the fake GitHub. The seed is printed, so a failure can be repeated |
 | AC3 | Worker A claims a job and its lease ends. Worker B claims it. A tries to save: nothing changes. B saves |
-| AC12 | Run the comment job many times, with a crash after each step. Also run two workers where the old one writes late: it creates a second comment, or it overwrites the new text. After the check job, one comment remains with the newest text. Repeat with an empty database |
+| AC12 | Run the comment job many times, with a crash after each step. Also run two workers where the old one writes late: it creates a second comment, or it overwrites the new text. After the check job, one comment remains with the newest text. Then empty the database, edit the issue while Pit is stopped, and start Pit: the comment gets the newest text without another edit |
 | AC29 | Webhooks are off. A new issue appears, and one poll leads to one comment. With 200 old issues, the first scan posts nothing, also after a crash in the middle |
 
 At the end, a real run on `pit-spike`: open an issue, edit it, restart Pit, and check that there is one comment.
