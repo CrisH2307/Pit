@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -41,6 +42,7 @@ func OtherReplacement(ctx context.Context, tx pgx.Tx, r *Requirement) (issue int
 		JOIN requirements o ON o.id = other.requirement_id
 		JOIN work_items w ON w.id = o.work_item_id
 		WHERE mine.requirement_id = $1 AND o.id <> $1 AND o.approved_at IS NOT NULL
+			AND 'gone' <> (SELECT state FROM snapshots WHERE work_item_id = o.work_item_id ORDER BY seq DESC LIMIT 1)
 			AND o.revision = (SELECT max(revision) FROM requirements WHERE work_item_id = o.work_item_id)
 			AND o.work_item_id <> (SELECT work_item_id FROM requirements WHERE id = $1)
 		ORDER BY number LIMIT 1`, r.ID).Scan(&issue)
@@ -115,15 +117,16 @@ func saveLinks(ctx context.Context, tx pgx.Tx, workItemID int64, issues []int) e
 }
 
 // Landed is called once, when Pit first sees that a pull request was merged. If this was into the target branch,
-// the approved requirements that it names become active. It must run inside Finish.
-func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, branch string) error {
+// the requirements that it names become active if an approver accepted their current text. Now holds what GitHub says about these issues after the
+// merge. It must run inside Finish.
+func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, pr domain.Item, now map[int]domain.Item) error {
 	if err := LockClauses(ctx, tx); err != nil {
 		return err
 	}
 	rows, err := tx.Query(ctx, `
-		UPDATE links l SET landed = true FROM work_items pr JOIN repos r ON r.id = pr.repo_id
+		UPDATE links l SET landed_at = $3 FROM work_items pr JOIN repos r ON r.id = pr.repo_id
 		WHERE pr.id = $1 AND l.work_item_id = pr.id AND r.target_branch = $2 AND $2 <> ''
-		RETURNING issue, (SELECT id FROM work_items w WHERE w.repo_id = pr.repo_id AND w.number = issue)`, workItemID, branch)
+		RETURNING issue, (SELECT id FROM work_items w WHERE w.repo_id = pr.repo_id AND w.number = issue)`, workItemID, pr.BaseBranch, pr.MergedAt)
 	if err != nil {
 		return err
 	}
@@ -136,7 +139,8 @@ func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, branch string) err
 		return err
 	}
 	for _, l := range links {
-		if l.ID == nil {
+		current, read := now[l.Number]
+		if l.ID == nil || !read || current.State == domain.Gone {
 			continue
 		}
 		r, err := requirement(ctx, tx, *l.ID)
@@ -146,7 +150,7 @@ func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, branch string) err
 		if r == nil || r.Active || !r.Approved {
 			continue
 		}
-		if same, err := SameText(ctx, tx, *l.ID, r, nil); err != nil {
+		if same, err := SameText(ctx, tx, *l.ID, r, &current); err != nil {
 			return err
 		} else if !same {
 			continue
@@ -171,19 +175,19 @@ func SameText(ctx context.Context, q querier, workItemID int64, r *Requirement, 
 	return err == nil && r.TextHash == domain.TextHash(title, html), err
 }
 
-// LandedPR returns a pull request that names an issue and was already merged into the target branch, or 0.
-func LandedPR(ctx context.Context, tx pgx.Tx, issue int64) (number int, err error) {
+// LandedPR returns the newest pull request that names an issue and was already merged into the target branch, or 0.
+func LandedPR(ctx context.Context, tx pgx.Tx, issue int64) (number int, at time.Time, err error) {
 	err = tx.QueryRow(ctx, `
-		SELECT pr.number FROM links l JOIN work_items pr ON pr.id = l.work_item_id
+		SELECT pr.number, landed_at FROM links l JOIN work_items pr ON pr.id = l.work_item_id
 		JOIN work_items w ON w.repo_id = pr.repo_id AND w.number = l.issue
-		WHERE w.id = $1 AND landed ORDER BY pr.number LIMIT 1`, issue).Scan(&number)
+		WHERE w.id = $1 AND landed_at IS NOT NULL ORDER BY landed_at DESC LIMIT 1`, issue).Scan(&number, &at)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
+		return 0, at, nil
 	}
-	return number, err
+	return number, at, err
 }
 
-// Link is a requirement that a pull request names.
+// Link is an issue that a pull request names.
 type Link struct {
 	Issue       int
 	Landed      bool
@@ -195,7 +199,7 @@ type Link struct {
 // Links returns what a pull request names, by number.
 func (s *Store) Links(ctx context.Context, workItemID int64) ([]Link, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT issue, landed, (
+		SELECT issue, landed_at IS NOT NULL, (
 			SELECT w.id FROM work_items w WHERE w.repo_id = pr.repo_id AND w.number = issue AND NOT coalesce(
 				(SELECT is_pr FROM snapshots s WHERE s.work_item_id = w.id ORDER BY seq DESC LIMIT 1), true))
 		FROM links l JOIN work_items pr ON pr.id = l.work_item_id WHERE pr.id = $1 ORDER BY issue`, workItemID)

@@ -35,7 +35,7 @@ CREATE TABLE replacements (
 CREATE TABLE links (
     work_item_id bigint NOT NULL REFERENCES work_items, -- the pull request
     issue        integer NOT NULL,                      -- a number that a person wrote, so it can be wrong
-    landed       boolean NOT NULL DEFAULT false,        -- it was merged into the target branch
+    landed_at    timestamptz,                           -- when it was merged into the target branch
     PRIMARY KEY (work_item_id, issue)
 );
 

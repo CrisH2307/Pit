@@ -211,6 +211,7 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Change{}, err
 	}
+	it.MergedAt = time.Time{} // Landed stores it.
 	if err == nil && it.State == domain.Gone {
 		// Keep what the item was. Only its state is new.
 		was := old.item
@@ -227,7 +228,13 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 	edited := it.Title != old.item.Title || it.Body != old.item.Body
 	c.Text = !it.IsPR && (old.seq == 0 || it.State == domain.Open && old.item.State != domain.Open ||
 		edited && domain.TextHash(old.item.Title, old.item.HTML) != domain.TextHash(it.Title, it.HTML))
-	c.Merged = it.State == domain.Merged && old.item.State != domain.Merged
+	if it.State == domain.Merged && old.item.State != domain.Merged {
+		// GitHub can lose a pull request for a moment. That is not a second merge.
+		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM snapshots WHERE work_item_id = $1 AND state = 'merged')`,
+			workItemID).Scan(&c.Merged); err != nil {
+			return Change{}, err
+		}
+	}
 	if err := insertSnapshot(ctx, tx, workItemID, old.seq+1, it); err != nil {
 		return Change{}, err
 	}

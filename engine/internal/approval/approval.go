@@ -67,7 +67,7 @@ func approve(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
 		return "", err
 	}
 	if other != 0 {
-		return fmt.Sprintf("Nothing was approved, because the approved requirement #%d already replaces one of the same clauses.", other), nil
+		return fmt.Sprintf("Nothing was approved, because the approved requirement #%d already replaces one of the same clauses. If that issue is not needed any more, change its text, which ends its approval.", other), nil
 	}
 
 	if !r.Approved {
@@ -75,18 +75,23 @@ func approve(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
 			return "", err
 		}
 	}
+	done := fmt.Sprintf("Approved the draft `%s`", r.Code)
 	if baseline {
-		return "Approved as baseline. The clauses are active now.", store.Activate(ctx, tx, c.WorkItemID, r)
+		return done + " as baseline, which made its clauses active.", store.Activate(ctx, tx, c.WorkItemID, r)
 	}
-	pr, err := store.LandedPR(ctx, tx, c.WorkItemID)
+	pr, merged, err := store.LandedPR(ctx, tx, c.WorkItemID)
 	if err != nil {
 		return "", err
 	}
-	if pr != 0 {
-		return fmt.Sprintf("Approved, but pull request #%d was merged before that, so the clauses are not active. "+
-			"If it did what they say, write `/pit approve %s baseline`.", pr, r.Code), nil
+	switch {
+	case pr == 0:
+		return done + ".", nil
+	case !c.Created.After(merged): // Pit saw the merge first, but the approval was earlier.
+		return fmt.Sprintf("%s. Pull request #%d was merged after that, which made its clauses active.", done, pr),
+			store.Activate(ctx, tx, c.WorkItemID, r)
 	}
-	return "Approved.", nil
+	return fmt.Sprintf("%s, but pull request #%d was merged before that, so its clauses did not become active. "+
+		"If the pull request did what they say, write `/pit approve %s baseline`.", done, pr, r.Code), nil
 }
 
 func retire(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {

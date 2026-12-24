@@ -184,6 +184,13 @@ func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 		if err != nil {
 			return nil, err
 		}
+		// An issue can have changed just before the merge.
+		now := map[int]domain.Item{}
+		if it.State == domain.Merged {
+			if now, err = named(ctx, gh, db, j.WorkItemID, it); err != nil {
+				return nil, err
+			}
+		}
 		return func(tx pgx.Tx) error {
 			changed, err := store.SaveItem(ctx, tx, j.WorkItemID, it)
 			if err != nil || !changed.Any {
@@ -199,11 +206,29 @@ func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 				}
 			}
 			if changed.Merged {
-				if err := store.Landed(ctx, tx, j.WorkItemID, it.BaseBranch); err != nil {
+				if err := store.Landed(ctx, tx, j.WorkItemID, it, now); err != nil {
 					return err
 				}
 			}
 			return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 		}, nil
 	}
+}
+
+// named reads the issues that a pull request names, if its merge is new.
+func named(ctx context.Context, gh GitHub, db *store.Store, workItemID int64, pr domain.Item) (map[int]domain.Item, error) {
+	if snap, err := db.Snapshot(ctx, workItemID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	} else if err == nil && snap.State == domain.Merged {
+		return nil, nil
+	}
+	issues := map[int]domain.Item{}
+	for _, number := range domain.Links(pr.HTML) {
+		it, err := gh.Item(ctx, number)
+		if err != nil {
+			return nil, err
+		}
+		issues[number] = it
+	}
+	return issues, nil
 }
