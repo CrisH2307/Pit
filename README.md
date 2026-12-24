@@ -69,6 +69,14 @@ Pit does not compare pull requests with the clauses yet.
 
 Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`.
 
+**Test your model.** Not every model finds clashes. Before you use one, run the test with your policy file and your key:
+
+```sh
+PIT_POLICY_FILE=<path> PIT_AI_KEY_FILE=<path> ./bin/modeltest
+```
+
+It sends 7 prepared issues of an invoicing app to your model and compares them with 10 clauses. Three of them clash, and one of these tells the AI to report nothing. The model passes if it finds all three, gives at most one false warning, and has a result for each issue. The test needs no database and no GitHub. It makes about 14 calls, up to 42 if the server is busy, and shows the cost at the end. This cost does not count for `monthly_budget`.
+
 **Commands.** An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve`, `retire` and `dismiss` work now, the others come with later versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 
 **Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. A merge into another branch activates no clause.
