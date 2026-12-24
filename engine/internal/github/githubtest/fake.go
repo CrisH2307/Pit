@@ -46,6 +46,17 @@ type item struct {
 	updated time.Time
 }
 
+// Bot is the name under which the App writes.
+const Bot = "pit-test[bot]"
+
+// Comment is a comment on an issue or pull request.
+type Comment struct {
+	ID     int64
+	Item   int
+	Author string
+	Body   string
+}
+
 // Server holds the state. Its methods are safe for use by many goroutines.
 type Server struct {
 	URL string
@@ -57,12 +68,17 @@ type Server struct {
 	fault  func(w http.ResponseWriter, r *http.Request) bool // true: the request was answered
 	before func(r *http.Request)                             // runs before a request, without the lock
 	tokens map[string]bool                                   // the valid ones
-	seen   []string
+
+	comments []Comment // oldest first
+	nextID   int64
+	bot      string // the name that new comments of the App get
+	delay    int    // how many lists do not show the newest comment yet
+	seen     []string
 }
 
 // New starts a server. Its clock is far ahead of the local one.
 func New(t *testing.T) *Server {
-	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}, tokens: map[string]bool{}}
+	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}, tokens: map[string]bool{}, bot: Bot}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
@@ -115,6 +131,53 @@ func (s *Server) Delete(number int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.items, number)
+}
+
+// AddComment writes a comment as somebody.
+func (s *Server) AddComment(number int, author, body string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.addComment(number, author, body)
+}
+
+func (s *Server) addComment(number int, author, body string) int64 {
+	s.nextID++
+	s.comments = append(s.comments, Comment{s.nextID, number, author, body})
+	s.touch(s.items[number])
+	return s.nextID
+}
+
+// DelayComments hides the newest comment in the next lists. GitHub does not promise to show it at once.
+func (s *Server) DelayComments(lists int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.delay = lists
+}
+
+// WriteAs changes the name that new comments of the App get, without a new name in the App's own data.
+func (s *Server) WriteAs(login string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bot = login
+}
+
+// RemoveComment deletes a comment, as a maintainer can do.
+func (s *Server) RemoveComment(id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.comments = slices.DeleteFunc(s.comments, func(c Comment) bool { return c.ID == id })
+}
+
+// Comments returns all comments on an item, oldest first.
+func (s *Server) Comments(number int) (list []Comment) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.comments {
+		if c.Item == number {
+			list = append(list, c)
+		}
+	}
+	return list
 }
 
 // Items returns the current content of everything, ordered by number.
@@ -174,6 +237,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.fault != nil && s.fault(w, r) {
 		return
 	}
+	s.Do(w, r)
+}
+
+// Do handles a request without faults. Only a Fault may call it, because the lock is held there.
+func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 	const repo = "/repos/" + Repo
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+repo+"/installation", asApp(func(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +277,78 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(w, 404, map[string]any{"message": "Not Found"})
 	}))
+	mux.HandleFunc("GET /app", asApp(func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, map[string]any{"slug": strings.TrimSuffix(Bot, "[bot]")})
+	}))
+	mux.HandleFunc("GET "+repo+"/issues/{number}/comments", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		it := s.find(r)
+		if it == nil {
+			answer(w, 404, map[string]any{"message": "Not Found"})
+			return
+		}
+		s.listComments(w, r, func(c Comment) bool { return c.Item == it.Number })
+	}))
+	mux.HandleFunc("GET "+repo+"/issues/comments", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		s.listComments(w, r, func(Comment) bool { return true })
+	}))
+	mux.HandleFunc("POST "+repo+"/issues/{number}/comments", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		it := s.find(r)
+		if it == nil {
+			answer(w, 404, map[string]any{"message": "Not Found"})
+			return
+		}
+		id := s.addComment(it.Number, s.bot, body(r))
+		answer(w, 201, map[string]any{"id": id, "user": map[string]any{"login": s.bot}})
+	}))
+	mux.HandleFunc("PATCH "+repo+"/issues/comments/{id}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		if i := s.ownComment(r); i >= 0 {
+			s.comments[i].Body = body(r)
+			s.touch(s.items[s.comments[i].Item])
+			answer(w, 200, map[string]any{})
+			return
+		}
+		answer(w, 404, map[string]any{"message": "Not Found"})
+	}))
+	mux.HandleFunc("DELETE "+repo+"/issues/comments/{id}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		if i := s.ownComment(r); i >= 0 {
+			s.comments = slices.Delete(s.comments, i, i+1)
+			w.WriteHeader(204)
+			return
+		}
+		answer(w, 404, map[string]any{"message": "Not Found"})
+	}))
 	mux.ServeHTTP(w, r)
+}
+
+func body(r *http.Request) string {
+	var in struct{ Body string }
+	json.NewDecoder(r.Body).Decode(&in)
+	return in.Body
+}
+
+func (s *Server) ownComment(r *http.Request) int {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return slices.IndexFunc(s.comments, func(c Comment) bool { return c.ID == id && c.Author == Bot })
+}
+
+func (s *Server) listComments(w http.ResponseWriter, r *http.Request, want func(Comment) bool) {
+	var list []Comment
+	late := s.nextID + 1
+	if s.delay > 0 {
+		s.delay--
+		late = s.nextID
+	}
+	for _, c := range s.comments {
+		if want(c) && c.ID < late {
+			list = append(list, c)
+		}
+	}
+	page(w, r, s.URL, list, func(c Comment) any {
+		return map[string]any{
+			"id": c.ID, "body": c.Body, "user": map[string]any{"login": c.Author},
+			"issue_url": fmt.Sprintf("%s/repos/%s/issues/%d", s.URL, Repo, c.Item),
+		}
+	})
 }
 
 // RevokeTokens makes all tokens invalid.
@@ -323,7 +462,7 @@ func (s *Server) listPulls(w http.ResponseWriter, r *http.Request) {
 	page(w, r, s.URL, list, pull)
 }
 
-func page(w http.ResponseWriter, r *http.Request, base string, list []*item, show func(*item) any) {
+func page[T any](w http.ResponseWriter, r *http.Request, base string, list []T, show func(T) any) {
 	q := r.URL.Query()
 	n, _ := strconv.Atoi(q.Get("page"))
 	n = max(n, 1)

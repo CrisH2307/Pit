@@ -27,7 +27,7 @@ go test -race ./...
 
 Each test uses its own temporary schema, so tests do not change the data of the engine. Without `PIT_TEST_DATABASE_URL`, the database tests are skipped.
 
-To run the engine, create a GitHub App with read access to issues and pull requests, install it on one repository, and set:
+To run the engine, create a GitHub App with read and write access to issues and pull requests, install it on one repository, and set:
 
 ```
 export PIT_APP_ID=<number of the App>
@@ -36,7 +36,7 @@ export PIT_REPO=<owner/name>
 ./bin/engine
 ```
 
-The engine copies the issues and pull requests into its database and looks for changes every minute. It does not write to GitHub yet.
+The engine copies the issues and pull requests into its database and looks for changes every minute. It keeps one comment on each issue and pull request that is new or changes after the first start. The comment has no analysis yet. Run only one Pit per repository: two of them with separate databases would overwrite each other's comment.
 
 Webhooks are optional. Set `PIT_WEBHOOK_SECRET` to turn them on. Pit then listens at `/webhook` on `127.0.0.1:8080`, or on the address in `PIT_WEBHOOK_ADDR`.
 

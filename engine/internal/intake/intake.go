@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/CrisH2307/Pit/engine/internal/domain"
+	"github.com/CrisH2307/Pit/engine/internal/github"
 	"github.com/CrisH2307/Pit/engine/internal/jobs"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
@@ -19,6 +20,7 @@ type GitHub interface {
 	Changed(ctx context.Context, since time.Time) ([]domain.Item, time.Time, error)
 	Heads(ctx context.Context) (map[int]string, error)
 	Item(ctx context.Context, number int) (domain.Item, error)
+	AllComments(ctx context.Context) ([]github.Comment, error)
 }
 
 // How often Pit polls, and how often it reads everything.
@@ -111,7 +113,18 @@ func (p *Poller) Poll(ctx context.Context, full bool) error {
 			items[i].HeadSHA = heads[items[i].Number]
 		}
 	}
-	return p.Store.SavePoll(ctx, repo.ID, store.Poll{At: at, Items: items, Heads: heads, Full: full})
+	poll := store.Poll{At: at, Items: items, Heads: heads, Full: full}
+	if repo.PolledAt.IsZero() {
+		comments, err := p.GitHub.AllComments(ctx)
+		if err != nil {
+			return err
+		}
+		poll.Commented = map[int]bool{}
+		for _, c := range comments {
+			poll.Commented[c.Item] = true
+		}
+	}
+	return p.Store.SavePoll(ctx, repo.ID, poll)
 }
 
 // merge adds the items of the second list that the first one does not have.
@@ -128,7 +141,7 @@ func merge(items, more []domain.Item) []domain.Item {
 	return items
 }
 
-// Refresh reads the current content of an item and saves it.
+// Refresh reads the current content of an item and saves it. If it changed, the comment must change too.
 func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
 		number, err := db.Number(ctx, j.WorkItemID)
@@ -140,8 +153,11 @@ func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 			return nil, err
 		}
 		return func(tx pgx.Tx) error {
-			_, err := store.SaveItem(ctx, tx, j.WorkItemID, it)
-			return err
+			changed, err := store.SaveItem(ctx, tx, j.WorkItemID, it)
+			if err != nil || !changed {
+				return err
+			}
+			return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 		}, nil
 	}
 }

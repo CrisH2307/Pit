@@ -60,9 +60,16 @@ type Client struct {
 	repo  string // owner/name
 	http  *http.Client
 
-	mu      sync.Mutex
+	mu      sync.Mutex // guards what is known about the App
 	token   string
 	expires time.Time
+	slug    string
+	notMe   string // a name that turned out not to be the one GitHub shows on the App's comments
+
+	// WriteGap is the shortest time between two writes. Only tests change it.
+	WriteGap time.Duration
+	writing  sync.Mutex  // One write at a time.
+	writes   []time.Time // the writes of the last hour
 
 	blocked atomic.Pointer[time.Time] // No requests before this time.
 }
@@ -79,7 +86,7 @@ func New(base, appID string, keyPEM []byte, repo string) (*Client, error) {
 		return nil, err
 	}
 	return &Client{
-		base: strings.TrimSuffix(base, "/"), appID: appID, key: key, repo: repo,
+		base: strings.TrimSuffix(base, "/"), appID: appID, key: key, repo: repo, WriteGap: writeGap,
 		http: &http.Client{
 			Timeout: requestTimeout,
 			// A redirect means that the item or the repository has moved. Following it could reach another repository.

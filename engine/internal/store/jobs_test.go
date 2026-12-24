@@ -312,6 +312,20 @@ func TestNewRequestsDoNotKeepABrokenJobAlive(t *testing.T) {
 	}
 }
 
+func TestBeforeWriteNeedsTheCurrentClaim(t *testing.T) {
+	s := open(t)
+	s.request(t, s.item(t, 1), Comment)
+	old := s.mustClaim(t)
+	if err := s.BeforeWrite(t.Context(), old, time.Second, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	s.endLease(t, old)
+	s.mustClaim(t)
+	if err := s.BeforeWrite(t.Context(), old, time.Second, time.Minute); !errors.Is(err, ErrStale) {
+		t.Fatalf("BeforeWrite() = %v, want ErrStale", err)
+	}
+}
+
 func TestFinishForgetsEarlierFailures(t *testing.T) {
 	s := open(t)
 	item := s.item(t, 1)

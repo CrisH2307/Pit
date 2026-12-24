@@ -317,13 +317,13 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `land_intents` | candidate, target SHA, state |
 | `commands` | comment ID (unique), command, actor, result |
 | `decisions` | actor, action, reason, evidence IDs, time |
-| `handovers`, `comments` | target, revision, body, delivery state |
+| `handovers` | target, revision, body, delivery state. Pit's comments have no table: each run reads the real ones from GitHub |
 
 Constraints: unique delivery ID, one open `land_intent` per repository, one active queue entry per PR, one open warning per clause pair, one notification per event and channel, one command per comment.
 
 ## 8. Bot behaviour
 
-One comment per issue or PR, edited in place and found by a hidden marker. When inputs change it first shows "Rechecking". Older comment revisions can never replace newer ones.
+One comment per issue or PR, edited in place and found by a hidden marker. When inputs change it first shows "Rechecking". A comment never keeps an older revision: GitHub has no "write only if unchanged", so a slow request can put an old text or a second comment there for a short time. Pit looks again about 90 seconds after each write and repairs both. Pit does not start a comment on something that is already closed. If somebody edits the hidden marker away, Pit no longer knows that comment and writes a new one.
 
 ```
 Pit: HOLD   (head a1b2c3, requirement #12 rev 3)
@@ -456,7 +456,7 @@ Worked example: 1,000 PRs per day with 5 test minutes each.
 
 - Events: about 1 every 86 seconds. Not a problem.
 - Tests: 5,000 minutes per day, so about 4 busy runners. **This is the bottleneck.** Batching, caching and early blocking all reduce it.
-- GitHub writes: general limit of 80 content-creating requests per minute and 500 per hour, so one edited comment is better than many new ones.
+- GitHub writes: general limit of 80 content-creating requests per minute and 500 per hour, so one edited comment is better than many new ones. Pit itself stops at 400 per hour and waits at least 1 second between two writes.
 
 | Tool | MVP | Add it when |
 |---|---|---|

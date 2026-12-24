@@ -1,5 +1,5 @@
-// Command engine is the Pit service. For now it only copies the issues and pull requests of one repository into
-// its database and keeps them up to date.
+// Command engine is the Pit service. For now it copies the issues and pull requests of one repository into its
+// database and keeps one comment on each new or changed one.
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/CrisH2307/Pit/engine/internal/comment"
 	"github.com/CrisH2307/Pit/engine/internal/github"
 	"github.com/CrisH2307/Pit/engine/internal/intake"
 	"github.com/CrisH2307/Pit/engine/internal/jobs"
@@ -73,7 +74,11 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	parts.Go(func() { poller.Run(ctx) })
 	runner := &jobs.Runner{
 		Store: db, Log: log, Idle: time.Second,
-		Handlers: map[store.Kind]jobs.Handler{store.Refresh: intake.Refresh(gh, db)},
+		Handlers: map[store.Kind]jobs.Handler{
+			store.Refresh: intake.Refresh(gh, db),
+			store.Comment: comment.Write(gh, db),
+			store.Check:   comment.Check,
+		},
 	}
 	parts.Go(func() { runner.Run(ctx) })
 	if secret := getenv("PIT_WEBHOOK_SECRET"); secret != "" {

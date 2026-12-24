@@ -16,6 +16,7 @@ type Kind string
 const (
 	Refresh Kind = "refresh" // read the item from GitHub
 	Comment Kind = "comment" // bring Pit's comment up to date
+	Check   Kind = "check"   // look at the comment again some time after a write
 )
 
 // Lease is how long a worker owns a job. After that, another worker may take it.
@@ -55,6 +56,48 @@ func Request(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind) error 
 		return fmt.Errorf("request %s for item %d: %w", kind, workItemID, err)
 	}
 	return nil
+}
+
+// RequestLater asks for work after a wait. A second request moves the start, it does not add a job.
+func RequestLater(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind, wait time.Duration) error {
+	if err := Request(ctx, tx, workItemID, kind); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE jobs SET run_after = now() + $3 WHERE work_item_id = $1 AND kind = $2 AND state = 'pending'`,
+		workItemID, kind, wait)
+	return err
+}
+
+// RequestUnlessFailed asks for work, but does not give a failed job a new start.
+func RequestUnlessFailed(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind) error {
+	var failed bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM jobs WHERE work_item_id = $1 AND kind = $2 AND state = 'failed')`,
+		workItemID, kind).Scan(&failed)
+	if err != nil || failed {
+		return err
+	}
+	return Request(ctx, tx, workItemID, kind)
+}
+
+// BeforeWrite must be called just before a job changes something outside the database. It returns ErrStale if
+// the job does not belong to this claim for the given time. It also requests a check for later, so the check
+// happens even if the worker stops right after the write.
+func (s *Store) BeforeWrite(ctx context.Context, j *Job, during, checkAfter time.Duration) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var ok bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT FROM jobs
+				WHERE id = $1 AND token = $2 AND state = 'running' AND lease_until > now() + $3)`,
+			j.ID, j.Token, during).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrStale
+		}
+		return RequestLater(ctx, tx, j.WorkItemID, Check, checkAfter)
+	})
 }
 
 // Claim takes the job of the given kinds that has waited longest. It returns nil if there is nothing to do.

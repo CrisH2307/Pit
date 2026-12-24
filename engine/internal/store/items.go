@@ -43,6 +43,9 @@ type Poll struct {
 	Items []domain.Item
 	Heads map[int]string // the head SHA of every open pull request
 	Full  bool           // Items holds everything, so an item that is missing may be gone.
+	// Commented holds the items that already have Pit's comment. Only the first poll uses it: if the database
+	// was lost, the comments may be out of date.
+	Commented map[int]bool
 }
 
 // SavePoll compares a poll with the database and requests a refresh for each difference. The first poll of a
@@ -73,7 +76,9 @@ func (s *Store) SavePoll(ctx context.Context, repoID int64, p Poll) error {
 				return err
 			}
 			if first && !ok {
-				err = insertSnapshot(ctx, tx, id, 1, seen)
+				if err = insertSnapshot(ctx, tx, id, 1, seen); err == nil && p.Commented[seen.Number] {
+					err = Request(ctx, tx, id, Comment)
+				}
 			} else {
 				err = Request(ctx, tx, id, Refresh)
 			}
@@ -101,6 +106,35 @@ func (s *Store) SavePoll(ctx context.Context, repoID int64, p Poll) error {
 		return fmt.Errorf("save a poll: %w", err)
 	}
 	return nil
+}
+
+// Snapshot is the newest content of an item and its number.
+type Snapshot struct {
+	domain.Item
+	Seq int
+}
+
+// Snapshot returns the newest snapshot of an item.
+func (s *Store) Snapshot(ctx context.Context, workItemID int64) (Snapshot, error) {
+	rows, err := s.pool.Query(ctx, fmt.Sprintf(selectCurrent, "w.id = $1"), workItemID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	st, err := pgx.CollectExactlyOneRow(rows, scanStored)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("read the snapshot of item %d: %w", workItemID, err)
+	}
+	return Snapshot{st.item, st.seq}, nil
+}
+
+// Renumber copies the newest snapshot to a higher number. This is for a database that was lost and started
+// again at 1, while GitHub already shows a later number.
+func Renumber(ctx context.Context, tx pgx.Tx, workItemID int64, seq int) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, head_sha)
+		SELECT work_item_id, $2, is_pr, state, title, body, head_sha FROM snapshots
+		WHERE work_item_id = $1 AND seq < $2 ORDER BY seq DESC LIMIT 1`, workItemID, seq)
+	return err
 }
 
 type stored struct {

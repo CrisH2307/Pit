@@ -195,3 +195,28 @@ func TestBadSettings(t *testing.T) {
 		t.Errorf("error = %v, want one that does not show the file", err)
 	}
 }
+
+func TestWritesHaveAGapAndALimit(t *testing.T) {
+	c, fake := client(t)
+	n := fake.Open("issue", false)
+	c.WriteGap = 100 * time.Millisecond
+	start := time.Now()
+	for range 3 {
+		if err := c.CreateComment(t.Context(), n, "text"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if took := time.Since(start); took < 2*c.WriteGap {
+		t.Fatalf("three writes took %v", took)
+	}
+	c.WriteGap = 0
+	var err error
+	written := 3
+	for ; written < 1000 && err == nil; written++ {
+		err = c.CreateComment(t.Context(), n, "text")
+	}
+	var wait *github.Wait
+	if !errors.As(err, &wait) || wait.For < 50*time.Minute || len(fake.Comments(n)) != 400 {
+		t.Fatalf("after %d comments: %v, want a long wait after 400", len(fake.Comments(n)), err)
+	}
+}
