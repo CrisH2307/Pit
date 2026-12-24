@@ -33,6 +33,7 @@ type pit struct {
 	sql    *pgxpool.Pool
 	poller *intake.Poller
 	runner *jobs.Runner
+	gh     *github.Client
 	fail   error // what the test command returns after its effect
 }
 
@@ -64,10 +65,10 @@ func start(t *testing.T) *pit {
 		t.Fatal(err)
 	}
 	gh.WriteGap = 0
-	p := &pit{T: t, fake: fake, sql: sql}
+	p := &pit{T: t, fake: fake, sql: sql, gh: gh}
 	p.exec(`CREATE TABLE notes (id bigint GENERATED ALWAYS AS IDENTITY, text text NOT NULL)`)
-	note := func(ctx context.Context, tx pgx.Tx, _ store.Command, args string) (string, error) {
-		if _, err := tx.Exec(ctx, `INSERT INTO notes (text) VALUES ($1)`, args); err != nil {
+	note := func(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+		if _, err := tx.Exec(ctx, `INSERT INTO notes (text) VALUES ($1)`, c.Args); err != nil {
 			return "", err
 		}
 		return "Noted.", p.fail
@@ -77,7 +78,7 @@ func start(t *testing.T) *pit {
 		store.Refresh:     intake.Refresh(gh, db),
 		store.Comment:     comment.Write(gh, db),
 		store.Check:       comment.Check,
-		store.RunCommands: command.Run(db, rules.IsApprover, map[string]command.Func{"note": note}),
+		store.RunCommands: command.Run(gh, db, rules.IsApprover, map[string]command.Func{"note": note}),
 	}}
 	return p
 }
@@ -196,7 +197,7 @@ func TestAC26_ApproverIsCheckedWhenTheCommandRuns(t *testing.T) {
 	p.fake.AddComment(n, "Boss", "/pit note x")
 	p.poll(false)
 	// The person is no longer an approver when the job runs.
-	p.runner.Handlers[store.RunCommands] = command.Run(p.runner.Store, func(string) bool { return false }, nil)
+	p.runner.Handlers[store.RunCommands] = command.Run(p.gh, p.runner.Store, func(string) bool { return false }, nil)
 	p.work()
 	if got := p.answer(n); strings.Contains(got, "Last command") {
 		t.Fatalf("the command ran: %q", got)
