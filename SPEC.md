@@ -214,13 +214,14 @@ Cost controls:
 - Run cheap steps first: text conflict, rules, AI, then containers.
 - Cache AI results by model, prompt version and input hash. Cache test evidence by git tree, suite version and image digest.
 - Use two AI levels from v0.4, described below. Until then, use one tested model for everything.
-- Reserve AI budget before each call. When it is used up, record `not_run`. Every `not_run`, for any reason, needs an approver to acknowledge it before the PR can queue.
+- Reserve AI budget before each call, with the highest possible cost. If the real cost is not known, the reserved one counts. A day (UTC) can use a tenth of the monthly budget, and people who are not approvers can use half of that. One issue gets at most 5 different texts per day, and one text at most 2 calls. When the budget is used up, record `not_run` and try again on the next day. Every `not_run`, for any reason, needs an approver to acknowledge it before the PR can queue.
 
 **AI provider.** Pit calls any OpenAI-compatible endpoint, set in the policy file. Users bring their own key. Issue and PR text goes to that provider, and the README must say so.
 
 - The policy file lists the allowed models. Each entry has the name to request, the names accepted in the answer, and the input and output price. Providers often answer with a longer or dated name, and the price is needed for the budget. Always name a model, never use automatic routing.
 - Read which model really answered, from the `X-Routed-Via` header or the `model` field. Store it with the result. An answer from a model that is not allowed, or from an unknown one, is `not_run`, never "no conflict".
-- After 45 seconds or an error, try one other allowed model, then record `not_run`.
+- After 45 seconds or an error, try one other allowed model, then record `not_run`. Until there is a second model, Pit tries the same one again.
+- A call that the server refused (it is off, busy, or does not accept the key or the address) costs nothing and does not count. An error about the text itself does count. After a change of the model settings, every text is a new question.
 - The budget stops at 5 US dollars per month unless the user changes it.
 - A model is allowed only after it was tested on the labeled issues in section 13, counting missed conflicts and false warnings.
 - Free routers such as FreeLLMAPI are for development only. They can switch to a weaker model when a daily limit is reached, and their free tiers are not meant for production.
@@ -307,11 +308,10 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `requirements`, `clauses` | issue, revision hash, text, entities, approver, status, superseded clause |
 | `checks` | clause, version, steps, assertions, source |
 | `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
-| `budgets` | period, limit, reserved, used |
 | `runs`, `check_results` | SHA, tree, image, suite version, result, log location, seconds |
-| `analyses`, `scores`, `pair_findings` | input hash, model, prompt version, output, reasons |
+| `analyses` | one row per AI call: item, model and its settings, prompt version, input hash, state, reserved and real cost, model that answered, output or reason. It is also the cache and the budget |
+| `scores`, `pair_findings` | input hash, output, reasons |
 | `warnings` | both clause revisions, quotes, state, resolved by, reason |
-| `ai_cache` | input hash, model, prompt version, output |
 | `notifications` | event ID, channel, state, attempts, sent time |
 | `candidates`, `candidate_members` | base SHA, order, head SHAs, prefix SHAs, result |
 | `land_intents` | candidate, target SHA, state |
