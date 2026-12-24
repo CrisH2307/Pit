@@ -58,7 +58,12 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		if old, _, err := db.Requirement(ctx, j.WorkItemID); err != nil {
 			return nil, err
 		} else if old != nil && (old.Active || old.Approves(domain.TextHash(snap.Title, snap.HTML))) {
-			return func(tx pgx.Tx) error { return store.Request(ctx, tx, j.WorkItemID, store.Comment) }, nil
+			return func(tx pgx.Tx) error {
+				if err := store.RequestComparison(ctx, tx, j.WorkItemID); err != nil { // The issue can be open again.
+					return err
+				}
+				return store.Request(ctx, tx, j.WorkItemID, store.Comment)
+			}, nil
 		}
 		text := domain.IssueText(snap.Title, snap.HTML)
 		r := store.Requirement{TextHash: domain.TextHash(snap.Title, snap.HTML)}
@@ -121,7 +126,11 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 					return err
 				}
 			}
-			if isNew, err := store.SaveRequirement(ctx, tx, j.WorkItemID, r); err != nil || !isNew {
+			isNew, err := store.SaveRequirement(ctx, tx, j.WorkItemID, r)
+			if err == nil {
+				err = store.RequestComparison(ctx, tx, j.WorkItemID) // Also if it is not new, because the issue can be open again.
+			}
+			if err != nil || !isNew {
 				return err
 			}
 			return store.ShowRequirement(ctx, tx, j.WorkItemID)

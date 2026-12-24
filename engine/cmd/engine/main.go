@@ -21,6 +21,7 @@ import (
 	"github.com/CrisH2307/Pit/engine/internal/approval"
 	"github.com/CrisH2307/Pit/engine/internal/command"
 	"github.com/CrisH2307/Pit/engine/internal/comment"
+	"github.com/CrisH2307/Pit/engine/internal/compare"
 	"github.com/CrisH2307/Pit/engine/internal/draft"
 	"github.com/CrisH2307/Pit/engine/internal/github"
 	"github.com/CrisH2307/Pit/engine/internal/intake"
@@ -84,6 +85,11 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	} else if err != nil {
 		return fmt.Errorf("ask for new drafts: %w", err)
 	}
+	if err := db.CompareAgain(ctx); ctx.Err() != nil {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("ask for new comparisons: %w", err)
+	}
 	var model draft.AI // stays nil without an AI
 	if rules.AI != nil {
 		model = ai.New(*rules.AI, aiKey, gh.IsPrivate, db, log)
@@ -110,10 +116,14 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 		},
 	}
 	parts.Go(func() { runner.Run(ctx) })
-	// Drafts have their own runner, because the comments must not wait for a slow AI.
+	// The AI has its own runner, because the comments must not wait for it. There is only one, so the clauses of an
+	// issue do not change while they are compared.
 	drafts := &jobs.Runner{
 		Store: db, Log: log, Idle: time.Second,
-		Handlers: map[store.Kind]jobs.Handler{store.Draft: draft.Run(db, model, rules.IsApprover)},
+		Handlers: map[store.Kind]jobs.Handler{
+			store.Draft:   draft.Run(db, model, rules.IsApprover),
+			store.Compare: compare.Run(db, model, rules.IsApprover),
+		},
 	}
 	parts.Go(func() { drafts.Run(ctx) })
 	if secret := getenv("PIT_WEBHOOK_SECRET"); secret != "" {

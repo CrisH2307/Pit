@@ -201,9 +201,9 @@ func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 				if err := store.RequestLater(ctx, tx, j.WorkItemID, store.Draft, 0); err != nil {
 					return err
 				}
-				if err := store.ShowRequirement(ctx, tx, j.WorkItemID); err != nil {
-					return err
-				}
+			}
+			if !it.IsPR {
+				return store.ShowRequirement(ctx, tx, j.WorkItemID)
 			}
 			if changed.Merged {
 				if err := store.Landed(ctx, tx, j.WorkItemID, it, now); err != nil {
