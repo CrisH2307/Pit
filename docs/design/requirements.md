@@ -4,112 +4,124 @@ Status: waiting for approval. This is the "Clause drafts, approval" row of secti
 
 ## Goal
 
-A person opens an issue. Within about two minutes, Pit's comment shows the issue as short numbered clauses and asks about what is missing. An approver accepts exactly that text with one command. When a PR for the issue is merged, its clauses become active. Early warnings, the next piece, compare new issues with these active clauses.
+A person opens an issue. Within about two minutes, Pit's comment shows the issue as short numbered clauses and asks about what is missing. An approver accepts exactly that text with one command. When a PR for the issue is merged, its clauses become active. Early warnings, the next piece, compare new issues with the active clauses.
 
-```
+````
 Pit: DRAFT of requirement #12
 
-#12.1  A user can delete their own account
-#12.2  Deleting an account removes the user's personal data
+```
+12.1  A user can delete their own account
+12.2  Deleting an account removes the user's personal data
+```
 
 Confidence   3 of 5 specified (missing: limits, example)
 Question     Should invoices survive account deletion?
 
-Next: an approver writes  /pit approve 9f2c41d07be35a18
-```
+Next: an approver writes  /pit approve k7mq2x9d
+````
 
 ## What needs approval
 
 | # | Item | Why |
 |---|---|---|
-| 1 | People can write the clauses themselves. If an issue has a heading `Requirements` with a list below it, Pit takes those lines as they are and does not call the AI | This is not in the spec. It lets people correct a bad draft, costs nothing, and makes Pit useful without an AI key |
-| 2 | The policy file is JSON | Go reads JSON without a new dependency. YAML would need one. The cost: JSON has no comments, so the explanation is in the README |
-| 3 | An approval after the merge counts at once | The spec only covers "approve first, merge later". If the linked PR is already in the target branch, the clauses become active when the approver accepts them |
-| 4 | At most one tenth of the monthly AI budget per day | In a public repository, strangers can open many issues. Without this limit they could use up the whole month in one hour |
+| 1 | People can write the clauses themselves. If an issue has a heading `Requirements` with a list below it, Pit takes those lines as they are and does not call the AI | Not in the spec. People can correct a bad draft, it costs nothing, and Pit is useful without an AI key |
+| 2 | The policy file is JSON | Go reads JSON without a new dependency. YAML would need one. The cost: JSON has no comments, so the README explains the file |
+| 3 | Limits for AI spending: one tenth of the monthly budget per day. People who are not approvers can use at most half of that. One issue gets at most 5 drafts per day | In a public repository, strangers can open many issues and use up the month in one hour |
+| 4 | One AI model for now. The second one, for when the first fails, comes with the model tests in the next piece | The spec asks for both. We can only choose a good second model after we test them |
+| 5 | A random code replaces the hash in `/pit approve` | The spec says hash. The writer of an issue can prepare two texts with the same short hash and swap them. A random code, stored with the exact text, has no such trick |
+| 6 | When an issue has active clauses, a later edit of that issue cannot be approved. The change needs a new issue with `Supersedes: #12.2` | The spec does not say what happens here. Without this rule, an edit could replace an active clause before any code changed |
 
-No new dependency, permission or secret on GitHub. The AI key is a new setting on the computer that runs Pit.
+No new dependency and no new GitHub permission. The AI key is a new secret on the computer that runs Pit.
 
 ## How it works
 
 ```
-issue changed -> snapshot -> draft job: own list, or AI -> requirement revision (draft)
-                                                        -> comment with clauses and hash
-comment "/pit approve <hash>" -> command job -> approved
-linked PR merged by a person  -> refresh job -> active, superseded clauses retire
+issue changed -> snapshot -> draft job: own list, or AI -> revision (draft) -> comment with clauses and code
+"/pit approve <code>"  -> command job -> approved
+linked PR merged       -> refresh job -> active, and the superseded clauses retire
 ```
 
-**Policy file.** `PIT_POLICY_FILE` points to it. It holds the approvers, the AI address, the allowed models with their prices, and the monthly budget. Pit reads it once at the start and refuses to start if it is wrong. It is never read from the repository (AC34). A second setting, `PIT_TARGET_BRANCH`, names the branch that counts as merged. Without it, Pit uses the default branch.
+**Policy file.** `PIT_POLICY_FILE` points to it. It holds the approvers, the AI address, the allowed model with its price and output limit, and the monthly budget. Pit reads it at the start and refuses to start if it is wrong. A change needs a restart. Pit never reads it from the repository (AC34). The AI key is in its own file, `PIT_AI_KEY_FILE`. `PIT_TARGET_BRANCH` names the target branch. Without it, Pit uses the default branch.
 
 **Drafts**
 
-- Pit drafts for each open issue that is new or edited after the first scan. It does not draft for PRs.
-- The AI gets the title and the text of the issue, no tools and no other data. Its answer must match a fixed JSON form: clauses, questions, and which of actor, trigger, outcome, limits and example are present. An answer that does not match is dropped.
-- The AI is never asked how sure it is. Confidence counts the fields that are present, and names the missing ones (AC15).
-- If there is no answer, the comment says "not analysed" and why. It never says that the issue is fine (AC11).
-- An issue that is longer than 20,000 characters is not sent. The comment asks for a shorter text or a `Requirements` list.
+- Pit drafts for each issue whose title or text is new or edited after the first scan. It does not draft for PRs. A closed issue or a ticked checkbox is not an edit.
+- While Pit works on a new text, the comment shows "Rechecking" and no code, so nobody approves an old text by mistake.
+- The AI gets the title and the text, and nothing else. It has no tools. Its answer must match a fixed form: clauses, questions, and which of actor, trigger, outcome, limits and example are present. Any other answer is dropped.
+- Pit never asks the AI how sure it is. Confidence counts the fields that are present and lists the missing ones (AC15). For clauses that a person wrote, confidence is "Unknown".
+- Without an answer, the comment says "not analysed" and why. It never says that the issue is fine (AC11).
+- An issue has at most 20 clauses of 300 characters, and at most 20,000 characters of text. Above that, the comment asks to split it.
 
 **Approval**
 
-- The hash covers the issue title, the issue text, the clauses and the `Supersedes` lines. It has 16 characters, so nobody can build a second text with the same hash.
-- Just before the approval is saved, Pit reads the issue again. If the text changed, the approval is refused, and the comment shows the new hash.
-- An edit creates a new draft. The approved revision stays as it was, and it is no longer the current one.
-- `/pit approve <hash> baseline` makes the clauses active at once, for things that already exist. The label `baseline` alone does nothing (AC33).
-- `/pit retire #12.2 <reason>` retires an active clause.
+- The comment shows everything that the approval covers, also a line `Replaces 3.1: <old text>` for each clause that it supersedes.
+- Before Pit saves the approval, it reads the issue again and compares the full text. If it changed, the approval is refused and a new draft follows.
+- An edit after the approval makes the approval out of date. The PR comment says so. Only the current revision can become active, so the approver must approve again.
+- `/pit approve <code> baseline` makes the clauses active at once. It is for things that already exist. It is also the answer when a PR was merged before the approval. The label `baseline` alone does nothing (AC33).
+- `/pit retire 12.2 <reason>` retires an active clause. The reason is stored.
 
 **Links and merges**
 
-- A PR names its issue with a line `Requirement: #12`. The PR's comment shows the state of that requirement.
-- When Pit sees that the PR was merged into the target branch, one transaction activates the approved revision and retires what it supersedes. A draft never becomes active (AC30).
-- A merge into another branch changes nothing.
+- A PR names its issue with a line `Requirement: #12`. Its comment shows the state of that requirement, and Pit updates it when the state changes.
+- Pit ignores such lines inside HTML comments, code and quotes. A hidden example in a PR template would otherwise link every PR.
+- When Pit first sees that the PR was merged into the target branch, one transaction activates the approved clauses and retires the superseded ones (AC30). The link is fixed at that moment. Later edits of the PR text change nothing, and PRs merged before the first scan activate nothing.
+- The first merged PR counts for the whole issue. The README advises one issue per PR.
+- A merge into another branch activates nothing. The PR comment says so and names the `baseline` command.
+- Approval and activation lock the same row first, so they cannot miss each other.
 
 **Commands**
 
-- Each poll also reads the comments that changed since the last one. A comment is a command if its first line starts with `/pit`. Comments from before the first scan are ignored.
-- The comment ID is the key in the table, so a command acts once, even if Pit reads it ten times or crashes in the middle (AC28).
-- Only approvers may use commands. Pit checks this when the command runs (AC26). A comment that was edited is ignored, because the text could have changed after somebody else read it.
-- Pit's one comment shows the last command and its result, also when it was refused. Pit does not write a second comment.
-- `queue`, `hold`, `resume`, `ack`, `confirm` and `dismiss` get the answer "not in this version yet".
+- Each poll also reads the comments that changed. A comment is a command if its first word is `/pit`. Comments from before the first scan are ignored.
+- The poll saves each command as waiting, in the same transaction as its own progress. One job per item runs them in order, and saves the effect and the result together. A command therefore acts exactly once, also after a crash (AC28).
+- Only approvers can use commands. Pit checks this when the command runs (AC26). It does not answer other people, because strangers could otherwise fill the comment and use up the write limit.
+- A command that was already edited when Pit first reads it does not run. An approver sees "this command was edited, write a new one".
+- The comment shows the result of the last command. `queue`, `hold`, `resume`, `ack`, `confirm` and `dismiss` get the answer "not in this version yet".
 
 **AI calls**
 
-- Pit calls any OpenAI-compatible address. The policy file names each allowed model, the names accepted in the answer, and the price.
-- Before a call, Pit reserves the highest possible cost in the database. After it, Pit saves the real cost. If the engine crashes in between, the reserved amount counts as spent, so the budget can never be passed.
-- The answer must come from an allowed model. Otherwise the result is `not_run` (AC25).
-- A call stops after 45 seconds. A job has only 50 seconds, so the second model is tried in the next run of the job, not in the same one.
-- Results are stored under model, prompt version and input hash. The same text never costs twice.
+- Before a call, Pit reserves the highest possible cost in the database. After it, Pit saves the real cost. A crash, a timeout or an answer without a token count costs the full reserved amount.
+- The highest cost uses the size of the text in bytes and the output limit from the policy file. A server that ignores the output limit can still cost more. The README says so.
+- The same text gets at most 2 calls. If the budget is empty, the job waits until the next day or month (UTC).
+- The policy file lists the model names that the provider may send back. Another name, or none, is stored as `not_run` (AC25).
+- Results are stored under model, prompt version and input, so an unchanged text needs no new call.
+- AI jobs have their own worker. A slow provider therefore does not hold up commands and comments. A call stops after 45 seconds.
 - The key is never logged and never stored in the database.
 
-**Text in comments.** Clauses and questions come from the AI or from strangers. Pit escapes them, so they cannot mention people, make links, hide text or copy Pit's marker.
+**Text in comments.** Clauses and questions come from the AI or from strangers. Pit shows them inside a code block, where GitHub makes no mentions and no links. Pit removes control characters and makes the fence longer than any fence in the text.
 
-**New tables:** `requirements`, `clauses`, `commands`, `analyses`, `budgets`. `snapshots` also gets the base branch of a PR.
+**New tables:** `requirements`, `clauses`, `commands`, `analyses` (also the cache), `budgets`. `snapshots` gets the author and, for a PR, the base branch.
 
 ## Tests, written first
 
 | AC | Test |
 |---|---|
-| AC11 | The AI is slow, sends broken JSON, sends an unknown field, or the budget is empty. The comment says "not analysed", and no clause exists |
-| AC15 | Each confidence line in a comment also names what is missing |
+| AC11 | The AI is slow, sends broken or cut JSON, sends an unknown field, has no key, or the budget is empty. The comment says "not analysed", and no clause exists. The next day the draft follows |
+| AC15 | Each confidence line in a comment also lists what is missing |
 | AC25 | The answer names another model, or none. It is stored as `not_run` |
-| AC26 | A person who is not an approver sends every command. Nothing changes except the line about the refusal |
+| AC26 | A person who is not an approver sends every command. Nothing changes |
 | AC28 | The same command is read ten times, also with a crash in the middle. It acts once |
-| AC30 | A person merges a PR. Approved clauses become active and superseded ones retire. A draft, or a merge into another branch, activates nothing. The fake GitHub sees no write to a branch |
-| AC33 | `approve <hash> baseline` activates without a PR. The label alone does not |
-| AC34 | A policy file inside the repository, an issue and a PR try to change approvers, address and budget. Nothing changes |
+| AC30 | A person merges a PR. Approved clauses become active and superseded ones retire, or neither if the engine stops in between. A draft, an outdated approval or a merge into another branch activates nothing. The fake GitHub sees no write to a branch |
+| AC33 | `approve <code> baseline` activates without a PR. The label alone does not |
+| AC34 | A policy file in the repository, an issue and a PR try to change approvers, address and budget. Nothing changes |
 
-Other tests: the issue changes between reading and approving, ten calls run at the same time with money left for one, and an issue text full of mentions, links and a copied marker.
+Other tests: the PR text changes after the merge, two PRs for one issue, an issue that changes between reading and approving, a hidden `Supersedes` line, ten calls at the same time with money left for one, and an issue text full of mentions, links and fences.
 
 ## Pull requests
 
-1. Policy file, target branch and commands: AC26, AC28, AC34.
-2. AI client with allowed models, budget and stored results: AC25, part of AC11.
-3. Clause drafts and questions in the comment: AC11, AC15.
-4. `[DEV REVIEW]` Approval, baseline, supersede, retire and activation by a merge: AC30, AC33.
+All four are `[DEV REVIEW]`, because they contain migrations or command permissions.
+
+1. Policy file, target branch and reading commands: AC34. The rules of AC26 and AC28, tested with a small command.
+2. AI client with the allowed model, budget and stored results: AC25, part of AC11.
+3. Drafts and questions in the comment: AC11, AC15.
+4. Approval, baseline, supersede, retire and activation: AC26, AC28, AC30, AC33.
 
 ## Risks
 
-- **A bad draft looks official.** The word "DRAFT" is at the top, and nothing counts before a person approves it. How good the drafts are is measured in the next piece, with labeled issues.
+- **A bad draft looks official.** The word "DRAFT" is at the top, and nothing counts before a person approves it. The next piece measures how good the drafts are, with labeled issues.
 - **An issue can contain instructions for the AI.** The AI has no tools, and its answer can only become a draft. The worst result is a wrong draft that an approver must read.
-- **Approvers are listed by GitHub name.** If an approver renames their account, somebody else can take the old name. The setup guide will say: update the file after a rename.
+- **A reverted PR leaves its clauses active.** An approver retires them and approves the old ones again in a new issue with `baseline`.
+- **The author can edit the link of a merged PR while Pit is off.** Pit then sees only the new link. It can only activate clauses that an approver already approved.
+- **Approvers are listed by GitHub name.** If an approver renames their account, somebody else can take the old name. The README says: update the file after a rename.
 - **Issue text goes to the AI provider.** The README must say this. Without an AI address in the policy file, Pit sends nothing and uses only `Requirements` lists.
 
 ## Not in this piece
