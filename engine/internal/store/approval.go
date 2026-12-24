@@ -11,8 +11,8 @@ import (
 	"github.com/CrisH2307/Pit/engine/internal/domain"
 )
 
-// clauseLock is any fixed number. Approvals, merges and retirements wait for each other, because each of them
-// decides with what the others change.
+// clauseLock is any fixed number. Everything that changes clauses or asks for work on many items waits for each other,
+// because approvals, merges and retirements decide with what the others change.
 const clauseLock = 7_481_003
 
 // LockClauses must come before any change of what counts. It holds until the transaction ends.
@@ -110,8 +110,7 @@ func ShowEverywhere(ctx context.Context, tx pgx.Tx, issues ...int64) error {
 	return show(ctx, tx, true, issues...)
 }
 
-// ClausesChanged must be called when other clauses count now. Call it once at the end of a transaction with all issues,
-// because every caller must lock the jobs in the same order.
+// ClausesChanged must be called when other clauses count now. Call it once at the end with all issues.
 func ClausesChanged(ctx context.Context, tx pgx.Tx, issues ...int64) error {
 	if err := RequestComparison(ctx, tx, issues...); err != nil {
 		return err
