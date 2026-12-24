@@ -1,14 +1,17 @@
-// Command engine is the Pit service. For now it only starts, reads its settings and stops cleanly.
+// Command engine is the Pit service. For now it only prepares its database, waits and stops cleanly.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/CrisH2307/Pit/engine/internal/store"
 )
 
 func main() {
@@ -30,6 +33,16 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 		}
 	}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: level}))
+
+	url := getenv("DATABASE_URL")
+	if url == "" {
+		return errors.New("DATABASE_URL is not set")
+	}
+	db, err := store.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 
 	log.Info("engine started")
 	<-ctx.Done()
