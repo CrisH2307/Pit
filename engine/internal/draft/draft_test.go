@@ -122,6 +122,9 @@ func (p *pit) exec(sql string) {
 func (p *pit) edit(it domain.Item) {
 	p.Helper()
 	it.Number, it.State, it.HTML = 12, domain.Open, githubtest.HTML(it.Body)
+	if it.Body == "<broken>" {
+		it.HTML = "<p"
+	}
 	err := pgx.BeginFunc(p.Context(), p.sql, func(tx pgx.Tx) error {
 		if _, err := store.SaveItem(p.Context(), tx, 1, it); err != nil {
 			return err
@@ -190,6 +193,8 @@ func TestAC11_NoDraftHasAReason(t *testing.T) {
 		want   string
 		calls  int
 	}{
+		"broken":      {"<broken>", ai.Answer{}, "cannot read the HTML", 0},
+		"hidden":      {"<!-- only this -->", ai.Answer{}, "nobody can see the text", 0},
 		"failed":      {"text", ai.Answer{Reason: "the AI did not answer in time"}, "the AI did not answer in time", 1},
 		"no clause":   {"thanks", ai.Answer{Output: `{"clauses": [], "questions": ["what?"], "present": []}`}, "found no requirement", 1},
 		"long text":   {strings.Repeat("x", domain.MaxTextLength), ai.Answer{}, "longer than 20000", 0},
@@ -257,7 +262,7 @@ func TestEditDuringTheDraft(t *testing.T) {
 	}
 	p.edit(domain.Item{Title: "one"})
 	r := p.work()
-	if len(p.ai.asked) != 2 || p.ai.asked[1].Input != "two" || r.TextHash != domain.Hash("two") {
+	if len(p.ai.asked) != 2 || p.ai.asked[1].Input != "two" || r.TextHash != domain.TextHash("two", "") {
 		t.Fatalf("asked %+v, got %+v", p.ai.asked, r)
 	}
 }
@@ -288,4 +293,10 @@ func TestDraftAgainAtTheStart(t *testing.T) {
 	p.work()
 	p.exec(`UPDATE snapshots SET state = 'closed'`)
 	again(4)
+	p.exec(`UPDATE snapshots SET state = 'open'`)
+	p.ai.answer = ai.Answer{Output: clean}
+	again(5)
+	p.exec(`UPDATE requirements SET text_hash = 'from an older version'`)
+	again(6)
+	again(6)
 }

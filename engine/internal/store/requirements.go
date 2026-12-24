@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/CrisH2307/Pit/engine/internal/domain"
 )
 
 // Requirement is what Pit read out of one text of an issue. It has clauses or a reason why there are none.
@@ -82,22 +84,29 @@ func (s *Store) Requirement(ctx context.Context, workItemID int64) (r *Requireme
 	return r, drafting, err
 }
 
-// DraftAgain asks for a new draft of each open issue that has no clauses. It is meant for the start of the engine,
-// because a changed setting can be what was missing.
+// DraftAgain asks for a new draft of each open issue that has no clauses for its current text. It is meant for the
+// start of the engine, because a changed setting or a new version of Pit can be what was missing.
 func (s *Store) DraftAgain(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT work_item_id FROM (
-				SELECT DISTINCT ON (work_item_id) work_item_id, reason FROM requirements ORDER BY work_item_id, revision DESC
-			) newest
-			WHERE reason <> '' AND 'open' = (
-				SELECT state FROM snapshots s WHERE s.work_item_id = newest.work_item_id ORDER BY seq DESC LIMIT 1)
-			ORDER BY work_item_id`)
+			SELECT s.work_item_id, title, html, coalesce(text_hash, ''), coalesce(reason, '')
+			FROM (SELECT DISTINCT ON (work_item_id) * FROM snapshots ORDER BY work_item_id, seq DESC) s
+			JOIN jobs j ON j.work_item_id = s.work_item_id AND j.kind = 'draft'
+			LEFT JOIN (SELECT DISTINCT ON (work_item_id) * FROM requirements ORDER BY work_item_id, revision DESC) r
+				ON r.work_item_id = s.work_item_id
+			WHERE s.state = 'open' ORDER BY s.work_item_id`)
 		if err != nil {
 			return err
 		}
-		items, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil {
+		var items []int64
+		var id int64
+		var title, html, hash, reason string
+		if _, err := pgx.ForEachRow(rows, []any{&id, &title, &html, &hash, &reason}, func() error {
+			if reason != "" || hash != domain.TextHash(title, html) {
+				items = append(items, id)
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
 		for _, id := range items {

@@ -57,15 +57,23 @@ func issue(v View) string {
 	r := v.Requirement
 	switch {
 	case !v.Drafting:
-		return "**Pit** has not read this issue yet, because its text did not change since the first start. It reads the issue after the next edit."
-	case r == nil || r.TextHash != domain.Hash(domain.IssueText(v.Title, v.HTML)):
+		return "**Pit** has not read this issue yet. It reads the issue after the next edit, or when it is opened again."
+	case r == nil || r.TextHash != domain.TextHash(v.Title, v.HTML):
 		return "**Pit: Rechecking.** The text is new or has changed."
 	case r.Reason != "" && r.Again:
-		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again later.\n\n%s", r.Reason, byHand)
+		when := "later"
+		if v.State != domain.Open {
+			when = "when the issue is open again"
+		}
+		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again %s.\n\n%s", r.Reason, when, byHand)
 	case r.Reason != "":
 		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit.\n\n%s", r.Reason, byHand)
 	}
-	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s\n\n%s", v.Number, block(v.Number, r), confidence(r))
+	note := ""
+	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {
+		note = "\n\nThere is other text below the heading `Requirements`. Only the list counts, so check if a clause needs that text."
+	}
+	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s", v.Number, block(v.Number, r), note, confidence(r))
 }
 
 // confidence never gives a number without its reasons.

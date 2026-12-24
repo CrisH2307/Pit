@@ -54,7 +54,7 @@ func New(rules policy.AI, key string, db *store.Store, log *slog.Logger) *Client
 // Question is what Pit asks.
 type Question struct {
 	WorkItemID    int64
-	ByApprover    bool // An approver wrote the input.
+	ByApprover    bool // An approver opened the issue.
 	PromptVersion string
 	Prompt        string                    // Pit's own words
 	Input         string                    // text from people, which can hold anything

@@ -14,7 +14,7 @@ func view(r *store.Requirement) View {
 	v.Item = domain.Item{Number: 12, State: domain.Open, Title: "Title"}
 	v.Seq = 3
 	if r != nil {
-		r.TextHash = domain.Hash("Title")
+		r.TextHash = domain.TextHash("Title", "")
 	}
 	return v
 }
@@ -35,6 +35,8 @@ func TestStateOfTheText(t *testing.T) {
 	old.Title = "New title"
 	unread := view(nil)
 	unread.Drafting = false
+	closed := view(&store.Requirement{Reason: "the AI is busy", Again: true})
+	closed.State = domain.Closed
 	for name, tc := range map[string]struct {
 		view View
 		want string
@@ -43,12 +45,26 @@ func TestStateOfTheText(t *testing.T) {
 		"edited":    {old, "Rechecking"},
 		"old issue": {unread, "has not read this issue"},
 		"waits":     {view(&store.Requirement{Reason: "the budget is used up", Again: true}), "Not analysed**, because the budget is used up. Pit tries again later"},
+		"closed":    {closed, "tries again when the issue is open again"},
 		"stopped":   {view(&store.Requirement{Reason: "no AI is set up"}), "Not analysed**, because no AI is set up. Pit reads the issue again after the next edit"},
 	} {
 		got := Text(tc.view)
 		if !strings.Contains(got, tc.want) || strings.Contains(got, "One.") || strings.Contains(got, "Confidence") {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+}
+
+func TestOtherTextBelowTheHeading(t *testing.T) {
+	v := view(&store.Requirement{Clauses: []string{"One."}})
+	v.HTML = "<h2>Requirements</h2><p>Never:</p><ul><li>One.</li></ul>"
+	v.Requirement.TextHash = domain.TextHash(v.Title, v.HTML)
+	if got := Text(v); !strings.Contains(got, "There is other text below the heading") {
+		t.Fatal(got)
+	}
+	v.Requirement.ByAI = true
+	if got := Text(v); strings.Contains(got, "There is other text") {
+		t.Fatal(got)
 	}
 }
 

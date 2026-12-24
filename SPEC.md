@@ -124,7 +124,7 @@ On GitHub Free, rulesets exist only for public repositories. Where they are miss
 
 An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remain readable for 7 years after creation`.
 
-1. The analyzer drafts clauses and lists what is unclear: actor, trigger, outcome, limits, example. If the issue has a list below a heading `Requirements`, these are the clauses and no AI is asked. Pit reads the HTML that GitHub makes out of the text and not the Markdown, so hidden text such as an HTML comment is left out. A ticked box is not a new text. An issue from before Pit's first scan is read after its next edit, or when it is opened again. If there is no draft, the comment says "Not analysed" and why.
+1. The analyzer drafts clauses and lists what is unclear: actor, trigger, outcome, limits, example. If the issue has a list below a heading `Requirements`, these are the clauses and no AI is asked. Pit reads the HTML that GitHub makes out of the text and not the Markdown, so hidden text such as an HTML comment is left out. A ticked box is not a new text, but another picture or another address of a link is. An issue from before Pit's first scan is read after its next edit, or when it is opened again. If there is no draft, the comment says "Not analysed" and why.
 2. The bot asks specific questions, such as "Should invoices survive account deletion?"
 3. A maintainer approves with `/pit approve <revision-hash>`. The hash prevents approving text that changed after it was read.
 4. Editing the issue creates a new unapproved revision and pauses linked PRs.

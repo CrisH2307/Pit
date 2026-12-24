@@ -51,9 +51,14 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			return func(pgx.Tx) error { return nil }, nil
 		}
 		text := domain.IssueText(snap.Title, snap.HTML)
-		r := store.Requirement{TextHash: domain.Hash(text)}
+		r := store.Requirement{TextHash: domain.TextHash(snap.Title, snap.HTML)}
 		var answer ai.Answer
-		if own := domain.OwnClauses(snap.HTML); len(own) > 0 {
+		own, _ := domain.OwnClauses(snap.HTML)
+		if domain.ReadHTML(snap.HTML) != nil {
+			r.Reason = "Pit cannot read the HTML that GitHub made out of the text"
+		} else if snap.HTML == "" && snap.Body != "" {
+			r.Reason = "nobody can see the text on GitHub, for example because it is an HTML comment"
+		} else if len(own) > 0 {
 			r.Clauses, r.Reason = own, tooBig(own)
 		} else if utf8.RuneCountInString(text) > domain.MaxTextLength {
 			r.Reason = fmt.Sprintf("the text is longer than %d characters. Split the issue", domain.MaxTextLength)

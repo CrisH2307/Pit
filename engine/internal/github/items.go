@@ -26,7 +26,7 @@ type issue struct {
 // fullIssue also has the text as GitHub shows it.
 type fullIssue struct {
 	issue
-	HTML *string `json:"body_html"`
+	HTML string `json:"body_html"`
 }
 
 func (*fullIssue) accept() string { return "application/vnd.github.full+json" }
@@ -115,14 +115,7 @@ func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
 		return domain.Item{}, err
 	}
 	it := i.item()
-	if i.HTML != nil {
-		it.HTML = clean(*i.HTML)
-	} else if it.Body != "" {
-		return domain.Item{}, fmt.Errorf("GitHub sent no HTML for item %d", number)
-	}
-	if err := domain.ReadHTML(it.HTML); err != nil {
-		return domain.Item{}, fmt.Errorf("read the HTML of item %d: %w", number, err)
-	}
+	it.HTML = clean(i.HTML)
 	if it.IsPR {
 		var p pull
 		if _, err := c.do(ctx, http.MethodGet, c.path("/pulls/%d", number), nil, &p); err != nil {

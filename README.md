@@ -41,7 +41,7 @@ The engine copies the issues and pull requests into its database and looks for c
 
 **Drafts.** Pit reads each issue that is new, edited or opened again after the first start, and shows its requirements as numbered clauses (`#12.1`, `#12.2`), with questions about what is missing. Nothing in a draft counts yet, because approving comes with the next version. There are two ways to get a draft:
 
-- You write the clauses yourself, as a list below a heading `Requirements` in the issue. This needs no AI. The list ends at the next text that is not part of it. At most 20 clauses with 300 characters each.
+- You write the clauses yourself, as a list below a heading `Requirements` in the issue. This needs no AI. The list ends at the next text that is not part of it. If there is other text below the heading, the comment says so. At most 20 clauses with 300 characters each.
 - Otherwise the AI of your policy file reads the issue. Without an AI, the comment says so.
 
 **What goes to the AI.** If you set up an AI, Pit sends the title and the text of each such issue to that provider, as people see them on GitHub. Pit sends no code, no comments and no names of authors. Do not use a provider that keeps or trains on your text if the repository is private.

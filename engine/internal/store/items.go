@@ -225,7 +225,7 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 	c := Change{Any: old.seq == 0 || !old.item.Same(it)}
 	edited := it.Title != old.item.Title || it.Body != old.item.Body
 	c.Text = !it.IsPR && (old.seq == 0 || it.State == domain.Open && old.item.State != domain.Open ||
-		edited && domain.IssueText(old.item.Title, old.item.HTML) != domain.IssueText(it.Title, it.HTML))
+		edited && domain.TextHash(old.item.Title, old.item.HTML) != domain.TextHash(it.Title, it.HTML))
 	return c, insertSnapshot(ctx, tx, workItemID, old.seq+1, it)
 }
 
