@@ -1,5 +1,5 @@
-// Command engine is the Pit service. For now it only copies the issues and pull requests of one repository into
-// its database and keeps them up to date.
+// Command engine is the Pit service. For now it copies the issues and pull requests of one repository into its
+// database and keeps one comment on each new or changed one.
 package main
 
 import (

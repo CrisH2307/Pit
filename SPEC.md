@@ -317,13 +317,13 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `land_intents` | candidate, target SHA, state |
 | `commands` | comment ID (unique), command, actor, result |
 | `decisions` | actor, action, reason, evidence IDs, time |
-| `handovers`, `comments` | target, revision, body, delivery state |
+| `handovers` | target, revision, body, delivery state. Pit's comments have no table: each run reads the real ones from GitHub |
 
 Constraints: unique delivery ID, one open `land_intent` per repository, one active queue entry per PR, one open warning per clause pair, one notification per event and channel, one command per comment.
 
 ## 8. Bot behaviour
 
-One comment per issue or PR, edited in place and found by a hidden marker. When inputs change it first shows "Rechecking". A comment never keeps an older revision: GitHub has no "write only if unchanged", so a slow request can put an old text or a second comment there for a short time. Pit looks again about 90 seconds after each write and repairs both. Pit does not start a comment on something that is already closed.
+One comment per issue or PR, edited in place and found by a hidden marker. When inputs change it first shows "Rechecking". A comment never keeps an older revision: GitHub has no "write only if unchanged", so a slow request can put an old text or a second comment there for a short time. Pit looks again about 90 seconds after each write and repairs both. Pit does not start a comment on something that is already closed. If somebody edits the hidden marker away, Pit no longer knows that comment and writes a new one.
 
 ```
 Pit: HOLD   (head a1b2c3, requirement #12 rev 3)
