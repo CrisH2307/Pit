@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -110,6 +113,32 @@ func TestRunStopsIfTheWebhookServerCannotStart(t *testing.T) {
 	err := run(t.Context(), env(vars), &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "webhook server") {
 		t.Fatalf("run() = %v, want an error about the webhook server", err)
+	}
+}
+
+func TestServeWaitsForARunningRequest(t *testing.T) {
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.Addr().String()
+	free.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	var finished atomic.Bool
+	hook := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		cancel()
+		time.Sleep(200 * time.Millisecond)
+		finished.Store(true)
+	})
+	go func() {
+		for ctx.Err() == nil { // until the server listens
+			if res, err := http.Post("http://"+addr+"/webhook", "", nil); err == nil {
+				res.Body.Close()
+			}
+		}
+	}()
+	if err := serve(ctx, addr, hook); err != nil || !finished.Load() {
+		t.Fatalf("serve() = %v, request finished: %v", err, finished.Load())
 	}
 }
 
