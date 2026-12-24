@@ -6,7 +6,7 @@ Pit will check pull requests against approved requirements, warn early when two 
 
 ## Set up
 
-You need Docker with Compose, Git, and a GitHub repository where you may install Apps. The commands are for macOS and Linux. On Windows, run them in WSL. It takes about 20 minutes.
+You need Docker with Compose, Git, and a GitHub repository in your account or in an organization that you own. The commands are for macOS and Linux. On Windows, run them in WSL. Your downloads are then in `/mnt/c/Users/<name>/Downloads`. It takes about 20 minutes.
 
 **1. Get Pit.**
 
@@ -18,7 +18,7 @@ mkdir -m 700 ~/.pit
 
 The folder `~/.pit` will hold your key and your policy file. Never put them into a repository.
 
-**2. Create a GitHub App.** Pit writes its comments as this App. Open [github.com/settings/apps/new](https://github.com/settings/apps/new) and fill in:
+**2. Create a GitHub App.** Pit writes its comments as this App. Open [github.com/settings/apps/new](https://github.com/settings/apps/new) and fill in the form. If the repository belongs to an organization, open **Settings**, **Developer settings**, **GitHub Apps** of the organization instead.
 
 - **GitHub App name**: any free name, for example `pit-<your name>`. **Homepage URL**: any address.
 - **Webhook**: remove the tick at **Active**. Pit asks GitHub every minute instead.
@@ -42,21 +42,27 @@ cp policy/example.json ~/.pit/policy.json
 
 Open `~/.pit/policy.json` and put your GitHub name into `approvers`. Then set your AI: its address, model and prices. The section [Policy file](#policy-file) explains each value. Without an AI, remove `"ai"` with everything in it, and the comma before it. Pit then accepts clauses that you write yourself, but it finds no clashes.
 
+If the repository is private, Pit sends nothing to the AI until you set `private_repositories` to `true`. Read [What goes to the AI](#what-goes-to-the-ai) first.
+
 If your AI needs a key, put only the key into the file `~/.pit/ai-key`, and then run `chmod 600 ~/.pit/ai-key`.
 
-**4. Write the settings** into a file `.env` in the folder `Pit`:
+**4. Write the settings** into a file `.env` in the folder `Pit`. Put in your App ID and your repository first:
 
 ```sh
 cat > .env <<END
 PIT_DB_PASSWORD=$(openssl rand -hex 16)
 PIT_UID=$(id -u)
+PIT_CONFIG=$HOME/.pit
 PIT_APP_ID=<App ID>
 PIT_REPO=<owner/name of your repository>
 PIT_AI_KEY_FILE=/config/ai-key
 END
+chmod 600 .env
 ```
 
 Leave out the last line of the settings if your AI needs no key. The path `/config` is your folder `~/.pit`, as Pit sees it.
+
+Do this only once. To change a setting later, edit `.env`. The database keeps its first password, so a new one locks Pit out.
 
 **5. Test your model and start.**
 
@@ -67,7 +73,7 @@ docker compose up -d
 docker compose logs pit
 ```
 
-The second command checks if your AI model finds clashes, see [Test your model](#test-your-model). Skip it without an AI. If all is well, the log says `engine started` and shows no `ERROR` in the next minute. Otherwise, the error names what is wrong. Change it and run `docker compose up -d --force-recreate` again.
+The second command checks if your AI model finds clashes, see [Test your model](#test-your-model). Skip it without an AI. If all is well, the log says `engine started` and shows no `ERROR` in the next minute. Otherwise, the error names what is wrong. Change it and run `docker compose up -d --force-recreate` again. If port 5432 is in use on your computer, add `PIT_DB_PORT=5433` to `.env`.
 
 **6. Write down what already exists.** This step matters most. Pit only knows clauses that somebody approved, so on the first day it can find no clash. Open an issue for each important rule of your product, with a list like this:
 
@@ -78,16 +84,15 @@ The second command checks if your AI model finds clashes, see [Test your model](
 - A sent invoice cannot be changed.
 ```
 
-Pit answers in about a minute with a comment that ends with a command. Add `baseline` to it and write it as a new comment, for example `/pit approve k7mq2x4d baseline`. The clauses count from then on. Five to ten rules are a good start: what must never be lost, who may see what, and what other people rely on.
+Pit answers in about a minute with a comment that shows two commands. Copy the one with `baseline`, for example `/pit approve k7mq2x4d baseline`, and write it as a new comment. The clauses count from then on. Five to ten rules are a good start: what must never be lost, who may see what, and what other people rely on.
 
-**7. Try it.** Open an issue that breaks one of the rules, for example "Users can delete their account and all data". Pit's comment should show a warning with both sentences.
+**7. Try it.** This step needs an AI. Open an issue that breaks one of the rules, for example "Users can delete their account and all data". Pit's comment should show a warning with both sentences.
 
 **Later**
 
 - Stop: `docker compose down`. The data stays. With `-v`, Docker also deletes the database with all approvals.
 - New version: `git pull`, then `docker compose up -d --build`.
 - After a change in `~/.pit`: `docker compose restart pit`. After a change in `.env`: `docker compose up -d`.
-- If port 5432 is in use on your computer, add `PIT_DB_PORT=5433` to `.env`.
 
 ## How it works
 
@@ -114,7 +119,9 @@ For something that already exists, write `/pit approve <code> baseline`. Its cla
 
 Pit does not compare pull requests with the clauses yet.
 
-**What goes to the AI.** If you set up an AI, Pit sends the title and the text of each such issue to that provider, as people see them on GitHub. An issue with your own list is not sent for a draft, but its clauses are sent for the comparison, together with the clauses of other issues. Pit sends no code, no comments and no names of authors. If the repository is private, Pit sends nothing until you set `private_repositories` to `true` in the policy file. Do this only if the provider does not keep your text and does not train on it. Free providers often do.
+### What goes to the AI
+
+If you set up an AI, Pit sends the title and the text of each such issue to that provider, as people see them on GitHub. An issue with your own list is not sent for a draft, but its clauses are sent for the comparison, together with the clauses of other issues. Pit sends no code, no comments and no names of authors. If the repository is private, Pit sends nothing until you set `private_repositories` to `true` in the policy file. Do this only if the provider does not keep your text and does not train on it. Free providers often do.
 
 ### Policy file
 
@@ -123,7 +130,7 @@ It says who may give commands, and which AI Pit may use. Copy [`policy/example.j
 - `approvers`: GitHub names, without `@`. If one of them renames their account, change the file at once, because another person can then take the old name.
 - `ai`: optional. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out. Pit uses at most a tenth of it per day, and at most half of that for issues that people opened who are not approvers. It sends at most 5 different texts per issue and day. For comparisons, it makes at most 20 calls per issue and day, and at most 3 if the author is not an approver and nobody has approved the current text. `private_repositories` is described above.
 
-Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`. For a server on your own computer, write `http://host.docker.internal:<port>/v1` if Pit runs in Docker, because `localhost` is then the container of Pit. On Linux, the server must also accept connections from Docker, not only from `127.0.0.1`.
+Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`. For a server on your own computer, write `http://host.docker.internal:<port>/v1` if Pit runs in Docker, because `localhost` is then the container of Pit. On Linux, the server must also listen on the address of Docker, usually `172.17.0.1`. Do not let it listen on `0.0.0.0`, because other computers could then use it. Use this name only if Pit runs in Docker.
 
 ### Test your model
 
@@ -156,7 +163,7 @@ Then build and test:
 
 ```
 source .env
-export DATABASE_URL="postgres://pit:$PIT_DB_PASSWORD@127.0.0.1:5432/pit?sslmode=disable"
+export DATABASE_URL="postgres://pit:$PIT_DB_PASSWORD@127.0.0.1:${PIT_DB_PORT:-5432}/pit?sslmode=disable"
 export PIT_TEST_DATABASE_URL="$DATABASE_URL"
 go build -o bin/ ./...
 go test -race ./...
