@@ -90,6 +90,7 @@ func OwnClauses(html string) (clauses []string, more bool) {
 			}
 			last, ended = 0, false
 		case level == 0:
+		case l.item != 0 && !ended && replaceLine.MatchString(l.text): // It says something about the whole issue.
 		case l.item == 0 || ended:
 			more = true
 			ended = last != 0
