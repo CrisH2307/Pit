@@ -54,6 +54,9 @@ type Poll struct {
 // repository only records what is there. All of it is one transaction, so a crash repeats work and skips nothing.
 func (s *Store) SavePoll(ctx context.Context, repoID int64, p Poll) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := LockClauses(ctx, tx); err != nil { // see Finish
+			return err
+		}
 		var firstAt *time.Time
 		if err := tx.QueryRow(ctx,
 			`SELECT first_polled_at FROM repos WHERE id = $1 FOR NO KEY UPDATE`, repoID).Scan(&firstAt); err != nil {
@@ -196,6 +199,7 @@ func current(ctx context.Context, tx pgx.Tx, repoID int64, p Poll) (map[int]stor
 type Change struct {
 	Any    bool
 	Text   bool // The text of an issue is new or edited, or the issue is open again.
+	State  bool // It was closed, opened again or deleted, for example.
 	Merged bool // Pit sees for the first time that this pull request was merged.
 }
 
@@ -224,7 +228,7 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 	if err == nil && old.item == it {
 		return Change{}, nil
 	}
-	c := Change{Any: old.seq == 0 || !old.item.Same(it)}
+	c := Change{Any: old.seq == 0 || !old.item.Same(it), State: old.seq != 0 && old.item.State != it.State}
 	edited := it.Title != old.item.Title || it.Body != old.item.Body
 	c.Text = !it.IsPR && (old.seq == 0 || it.State == domain.Open && old.item.State != domain.Open ||
 		edited && domain.TextHash(old.item.Title, old.item.HTML) != domain.TextHash(it.Title, it.HTML))

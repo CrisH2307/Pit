@@ -18,7 +18,9 @@ type View struct {
 	Answer      string // to the last command, or empty
 	Requirement *store.Requirement
 	Links       []store.Link // what a pull request names
-	Drafting    bool         // Pit reads this issue. Otherwise its text is older than Pit's first scan.
+	Comparison  store.Comparison
+	Warnings    []store.Warning
+	Drafting    bool // Pit reads this issue. Otherwise its text is older than Pit's first scan.
 }
 
 func load(ctx context.Context, db *store.Store, workItemID int64) (v View, err error) {
@@ -32,7 +34,13 @@ func load(ctx context.Context, db *store.Store, workItemID int64) (v View, err e
 		v.Links, err = db.Links(ctx, workItemID)
 		return v, err
 	}
-	v.Requirement, v.Drafting, err = db.Requirement(ctx, workItemID)
+	if v.Requirement, v.Drafting, err = db.Requirement(ctx, workItemID); err != nil {
+		return v, err
+	}
+	if v.Comparison, err = db.Comparison(ctx, workItemID); err != nil {
+		return v, err
+	}
+	v.Warnings, err = db.Warnings(ctx, workItemID)
 	return v, err
 }
 
@@ -48,7 +56,8 @@ func Text(v View) string {
 			head = fmt.Sprintf(", head `%.7s`", v.HeadSHA)
 		}
 	} else {
-		b.WriteString(issue(v))
+		text, next := issue(v)
+		b.WriteString(text + warnings(v) + next)
 	}
 	fmt.Fprintf(&b, "\n\nRevision %d, %s%s", v.Seq, v.State, head)
 	if v.Answer != "" {
@@ -59,12 +68,18 @@ func Text(v View) string {
 
 const byHand = "You can also write the clauses yourself, as a list below a heading `Requirements`."
 
-func issue(v View) string {
+// current reports if Pit has read the current text of the issue, or if that text does not matter any more.
+func current(v View) bool {
 	r := v.Requirement
-	same := r != nil && r.TextHash == domain.TextHash(v.Title, v.HTML)
+	return r != nil && (r.Active || r.TextHash == domain.TextHash(v.Title, v.HTML))
+}
+
+// issue returns the text about the clauses, and the text that comes after the warnings.
+func issue(v View) (text, next string) {
+	r := v.Requirement
 	switch {
 	case r != nil && r.Active:
-		text := fmt.Sprintf("**Pit: ACTIVE** requirement #%d\n\n%s\n\nThese clauses count now", v.Number, block(v.Number, r))
+		text = fmt.Sprintf("**Pit: ACTIVE** requirement #%d\n\n%s\n\nThese clauses count now", v.Number, block(v.Number, r))
 		if len(r.Retired) == len(r.Clauses) {
 			text = fmt.Sprintf("**Pit: RETIRED** requirement #%d\n\n%s\n\nNo clause counts any more", v.Number, block(v.Number, r))
 		}
@@ -72,33 +87,32 @@ func issue(v View) string {
 		if len(r.Retired) < len(r.Clauses) {
 			text += " To change one, open a new issue with a line like `Supersedes: #" + strconv.Itoa(v.Number) + ".1`."
 		}
-		return text
+		return text, ""
 	case !v.Drafting:
-		return "**Pit** has not read this issue yet. It reads the issue after the next edit, or when it is opened again."
-	case !same:
-		return "**Pit: Rechecking.** The text is new or has changed."
+		return "**Pit** has not read this issue yet. It reads the issue after the next edit, or when it is opened again.", ""
+	case !current(v):
+		return "**Pit: Rechecking.** The text is new or has changed.", ""
 	case r.Reason != "" && r.Again:
 		when := "later"
 		if v.State != domain.Open {
 			when = "when the issue is open again"
 		}
-		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again %s.\n\n%s", r.Reason, when, byHand)
+		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again %s.\n\n%s", r.Reason, when, byHand), ""
 	case r.Reason != "":
-		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit, or when it is opened again.\n\n%s", r.Reason, byHand)
+		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit, or when it is opened again.\n\n%s", r.Reason, byHand), ""
 	}
 	if r.Approved {
-		return fmt.Sprintf("**Pit: APPROVED** requirement #%d\n\n%s\n\n"+
+		return fmt.Sprintf("**Pit: APPROVED** requirement #%d\n\n%s", v.Number, block(v.Number, r)), fmt.Sprintf("\n\n"+
 			"Next: the clauses become active when a pull request with the line `Requirement: #%d` is merged into the target branch. "+
 			"If the text of this issue changes before that, it needs a new approval. "+
-			"If this exists already, an approver writes `/pit approve %s baseline`.", v.Number, block(v.Number, r), v.Number, r.Code)
+			"If this exists already, an approver writes `/pit approve %s baseline`.", v.Number, r.Code)
 	}
 	note := ""
 	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {
 		note = "\n\nThere is other text below the heading `Requirements` or in a footnote. Only the list counts, so check if a clause needs that text."
 	}
-	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s\n\n"+
-		"Next: an approver writes `/pit approve %s` in a new comment, or `/pit approve %s baseline` if this already exists.",
-		v.Number, block(v.Number, r), note, confidence(r), r.Code, r.Code)
+	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s", v.Number, block(v.Number, r), note, confidence(r)), fmt.Sprintf("\n\n"+
+		"Next: an approver writes `/pit approve %s` in a new comment, or `/pit approve %s baseline` if this already exists.", r.Code, r.Code)
 }
 
 func pull(v View) string {
@@ -189,12 +203,16 @@ func block(number int, r *store.Requirement) string {
 	for _, q := range questions {
 		b.WriteString(wrap("Question: ", q))
 	}
-	// The fence must be longer than any run of ` in the text.
+	return fenced(b.String())
+}
+
+// fenced puts lines into a code block. The fence must be longer than any run of ` in the text.
+func fenced(lines string) string {
 	fence := "```"
-	for strings.Contains(b.String(), fence) {
+	for strings.Contains(lines, fence) {
 		fence += "`"
 	}
-	return fence + "\n" + b.String() + fence
+	return fence + "\n" + lines + fence
 }
 
 const width = 90

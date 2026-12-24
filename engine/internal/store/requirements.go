@@ -126,10 +126,18 @@ func SaveRequirement(ctx context.Context, tx pgx.Tx, workItemID int64, r Require
 			_, err = tx.Exec(ctx, `INSERT INTO replacements VALUES ($1, $2, $3)`, r.ID, c.RequirementID, c.Position)
 		}
 	}
+	if err == nil {
+		err = openAgain(ctx, tx, workItemID)
+	}
 	if err != nil {
 		return false, fmt.Errorf("save the clauses of item %d: %w", workItemID, err)
 	}
 	return true, nil
+}
+
+// Counts reports if there is a clause at a position and nobody has retired it.
+func (r *Requirement) Counts(position int) bool {
+	return position >= 1 && position <= len(r.Clauses) && !slices.Contains(r.Retired, position)
 }
 
 // Approves reports if an approver accepted this text. Then a new draft cannot change what they accepted.
@@ -198,8 +206,7 @@ func (s *Store) DraftAgain(ctx context.Context) error {
 	})
 }
 
-// forEach does something for every item that a query returns. The order is fixed, so that two callers cannot block
-// each other.
+// forEach does something for every item that a query returns. The order is fixed.
 func forEach(ctx context.Context, tx pgx.Tx, do func(context.Context, pgx.Tx, int64) error, query string, args ...any) error {
 	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {

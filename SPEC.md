@@ -136,19 +136,22 @@ Each clause has zero or more **checks**: HTTP steps and assertions written as da
 
 ### 4.1 Early warnings: warn first, block at the end
 
-When an issue is created, edited or approved, compare its clauses with every active clause and every approved clause that has not landed yet. Comparing again at approval catches two new issues that were both drafts at first.
+When an issue is created, edited, approved or opened again, or when its clauses become active, compare its clauses with every active clause and every approved clause of another open issue. Comparing again at approval catches two new issues that were both drafts at first. Drafts of other issues, retired clauses, and approved clauses of a closed issue are not compared.
 
-1. Up to 50 active and approved clauses: compare the new clauses with all of them. Above that, compare them in groups of 50 until all are done or the budget stops. Clauses that were left out are listed in the comment as "not compared". When the inverted index from section 6.2 exists, it decides which group goes first.
-2. Ask the analyzer whether each candidate pair conflicts. It must quote both clauses.
-3. Save a `warning` and show it in the issue comment. Nothing is blocked yet.
+1. One AI call compares all new clauses with up to 50 old ones, newest first. More calls follow until all are done or the budget stops. The comment lists clauses that were left out as "not compared". Pit continues later and at each start. When the inverted index from section 6.2 exists, it decides which clauses go first.
+2. For each clash, the analyzer must name both clauses, quote both word for word, and give one reason. Pit drops a clash that is not true to the clauses, keeps the others, and says in the comment that the answer was not complete. One call gives at most 10 clashes.
+3. Save a `warning` and show it in the issue comment. Nothing is blocked yet. Once the new clause is approved, the other issue shows the warning too.
 4. Every PR linked to that issue shows the open warning from the moment it is opened.
 5. `/pit queue` is refused while a warning is open, or while the comparison for the current revision is missing or `not_run`. An approver can acknowledge a `not_run`. The landing transaction checks again (section 3.3).
 
 ```
-OPEN --> RESOLVED    one of the two requirements was revised and no longer conflicts
+OPEN --> RESOLVED    one of the two clauses is retired, replaced or gone
      --> DISMISSED   a maintainer used /pit dismiss <warning-id> <reason>
-     --> REPLACED    a clause changed, so the comparison ran again
 ```
+
+A warning belongs to the exact words of two clauses, so its number always means the same two sentences. The AI can answer differently each time, so a warning never closes because the AI does not repeat it. After an edit, the comment still names it until the AI finds the clash in the new words, which gives a new number, or until an approver accepts the new text. A dismissed warning stays dismissed while both clauses have the same words. While an issue is closed and its clauses are not active, its warnings do not count.
+
+An issue gets at most 20 comparison calls per day, and at most 3 if its author is not an approver and nobody has approved its current text. Otherwise a stranger could use up the budget.
 
 | Stage | Effect of an open warning |
 |---|---|

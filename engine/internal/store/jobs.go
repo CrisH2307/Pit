@@ -20,6 +20,7 @@ const (
 
 	RunCommands Kind = "command" // run the waiting commands of the item
 	Draft       Kind = "draft"   // read the clauses out of an issue
+	Compare     Kind = "compare" // look for clashes between the clauses of an issue and those of other issues
 )
 
 // Lease is how long a worker owns a job. After that, another worker may take it.
@@ -166,6 +167,10 @@ func (s *Store) Claim(ctx context.Context, kinds ...Kind) (*Job, error) {
 // job, it returns ErrStale and saves nothing. If new requests came in during the work, the job runs again.
 func (s *Store) Finish(ctx context.Context, j *Job, save func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Saves come one after another. Each one can ask for work on many items, and two at once could block each other.
+		if err := LockClauses(ctx, tx); err != nil {
+			return err
+		}
 		// This also locks the row, so nobody can claim the job before the commit.
 		if err := change(ctx, tx, j, `
 			done_rev = claimed_rev, attempts = 0, last_error = '', run_after = now(),

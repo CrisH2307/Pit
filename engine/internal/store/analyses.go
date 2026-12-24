@@ -16,15 +16,23 @@ type Call struct {
 
 	Model      string
 	WorkItemID int64
-	ByApprover bool  // An approver wrote the text.
+	ByApprover bool  // The call uses the budget of the approvers.
+	Compare    bool  // It compares clauses. Otherwise it drafts them.
 	Cost       int64 // the highest possible cost, in millionths of a US dollar
 }
 
 // The limits that do not depend on the budget.
 const (
-	callsPerInput = 2 // The second one is for a bad answer or a crash.
+	callsPerInput = 2 // The second one is for a bad answer or a crash. A comparison gets two new ones each day.
 	textsPerDay   = 5 // for one issue
+
+	// Comparisons for one issue. A stranger could change their issue again and again.
+	comparesPerDay       = 20
+	othersComparesPerDay = 3
 )
+
+// TooExpensive is the reason if one call can cost more than the budget for a day. A shorter question can be possible.
+const TooExpensive = "one analysis of this text can cost more than the AI budget for a day"
 
 // Reservation says if a call may start. Exactly one of ID, Output and Reason is set.
 type Reservation struct {
@@ -60,8 +68,9 @@ func (s *Store) ReserveCall(ctx context.Context, c Call, monthly int64) (r Reser
 			SELECT count(*), coalesce((array_agg(reason ORDER BY id DESC))[1], ''),
 				coalesce(bool_or(state = 'running' AND created_at > now() - interval '2 minutes'), false)
 			FROM analyses
-			WHERE input_hash = $1 AND settings = $2 AND prompt_version = $3 AND state <> 'refused'`,
-			c.InputHash, c.Settings, c.PromptVersion).Scan(&calls, &last, &running); err != nil {
+			WHERE input_hash = $1 AND settings = $2 AND prompt_version = $3 AND state <> 'refused'
+				AND (NOT $4 OR created_at >= date_trunc('day', now(), 'UTC'))`,
+			c.InputHash, c.Settings, c.PromptVersion, c.Compare).Scan(&calls, &last, &running); err != nil {
 			return err
 		}
 		if calls >= callsPerInput {
@@ -71,11 +80,14 @@ func (s *Store) ReserveCall(ctx context.Context, c Call, monthly int64) (r Reser
 			case last == "":
 				r.Reason = "Pit stopped during the analysis"
 			}
+			if c.Compare && r.Again == 0 {
+				return tx.QueryRow(ctx, `SELECT date_trunc('day', now(), 'UTC') + interval '24 hours' - now()`).Scan(&r.Again)
+			}
 			return nil
 		}
 
 		var month, day, others int64
-		var texts int
+		var texts, compares int
 		var tomorrow time.Duration
 		// Refused calls have the cost 0.
 		if err := tx.QueryRow(ctx, `
@@ -84,35 +96,39 @@ func (s *Store) ReserveCall(ctx context.Context, c Call, monthly int64) (r Reser
 				coalesce(sum(coalesce(cost, reserved)) FILTER (WHERE created_at >= start), 0)::bigint,
 				coalesce(sum(coalesce(cost, reserved)) FILTER (WHERE created_at >= start AND NOT by_approver), 0)::bigint,
 				count(DISTINCT input_hash) FILTER (
-					WHERE created_at >= start AND work_item_id = $1 AND input_hash <> $2 AND state <> 'refused'),
+					WHERE created_at >= start AND work_item_id = $1 AND input_hash <> $2 AND state <> 'refused' AND NOT compare),
+				count(*) FILTER (WHERE created_at >= start AND work_item_id = $1 AND state <> 'refused' AND compare),
 				(SELECT start + interval '24 hours' - now() FROM today)
 			FROM analyses, today WHERE created_at >= date_trunc('month', now(), 'UTC')`, c.WorkItemID, c.InputHash).
-			Scan(&month, &day, &others, &texts, &tomorrow); err != nil {
+			Scan(&month, &day, &others, &texts, &compares, &tomorrow); err != nil {
 			return err
 		}
 		perDay := monthly / 10
 		mine := perDay // what this author may use per day
+		mayCompare := comparesPerDay
 		if !c.ByApprover {
-			mine = perDay / 2
+			mine, mayCompare = perDay/2, othersComparesPerDay
 		}
 		r.Again = tomorrow
 		switch {
 		case c.Cost > mine:
-			r.Reason, r.Again = "one analysis of this text can cost more than the AI budget for a day", 0
+			r.Reason, r.Again = TooExpensive, 0
 		case month+c.Cost > monthly:
 			r.Reason = "the AI budget for this month is used up"
 		case day+c.Cost > perDay:
 			r.Reason = "the AI budget for today is used up"
 		case !c.ByApprover && others+c.Cost > mine:
 			r.Reason = "the AI budget for people who are not approvers is used up for today"
-		case texts >= textsPerDay:
+		case c.Compare && compares >= mayCompare:
+			r.Reason = "this issue was compared too often today"
+		case !c.Compare && texts >= textsPerDay:
 			r.Reason = "this text changed too often today"
 		default:
 			r.Again = 0
 			return tx.QueryRow(ctx, `
-				INSERT INTO analyses (work_item_id, settings, model, prompt_version, input_hash, by_approver, reserved)
-				VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-				c.WorkItemID, c.Settings, c.Model, c.PromptVersion, c.InputHash, c.ByApprover, c.Cost).Scan(&r.ID)
+				INSERT INTO analyses (work_item_id, settings, model, prompt_version, input_hash, by_approver, reserved, compare)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+				c.WorkItemID, c.Settings, c.Model, c.PromptVersion, c.InputHash, c.ByApprover, c.Cost, c.Compare).Scan(&r.ID)
 		}
 		return nil
 	})
