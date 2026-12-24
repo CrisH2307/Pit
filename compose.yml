@@ -13,7 +13,8 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      DATABASE_URL: postgres://pit:${PIT_DB_PASSWORD:?}@postgres:5432/pit?sslmode=disable
+      DATABASE_URL: postgres://pit@postgres:5432/pit?sslmode=disable
+      PGPASSWORD: ${PIT_DB_PASSWORD:?}
       PIT_APP_ID: ${PIT_APP_ID:-}
       PIT_REPO: ${PIT_REPO:-}
       PIT_TARGET_BRANCH: ${PIT_TARGET_BRANCH:-}
