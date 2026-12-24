@@ -58,7 +58,16 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			return nil, err
 		}
 		if len(c.Left) == 0 {
-			return func(pgx.Tx) error { return nil }, nil
+			return func(tx pgx.Tx) error {
+				if c.Requirement == nil || c.Reason == "" && !c.Requirement.Active {
+					return nil
+				}
+				// The comment can still say that something is missing.
+				if ok, err := store.NotCompared(ctx, tx, j.WorkItemID, c.Requirement, ""); err != nil || !ok {
+					return err
+				}
+				return store.Request(ctx, tx, j.WorkItemID, store.Comment)
+			}, nil
 		}
 		number, err := db.Number(ctx, j.WorkItemID)
 		if err != nil {
@@ -94,7 +103,7 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 				if ok, err := store.NotCompared(ctx, tx, j.WorkItemID, r, answer.Reason); err != nil || !ok {
 					return err
 				}
-				return store.ShowRequirement(ctx, tx, j.WorkItemID)
+				return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 			}, nil
 		}
 		clashes, complete, err := parse(answer.Output, number, r, group)
@@ -110,7 +119,7 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			if ok, err := store.SaveComparison(ctx, tx, j.WorkItemID, r, group, clashes, complete); err != nil || !ok {
 				return err
 			}
-			return store.ShowRequirement(ctx, tx, j.WorkItemID)
+			return store.ShowEverywhere(ctx, tx, j.WorkItemID)
 		}, nil
 	}
 }

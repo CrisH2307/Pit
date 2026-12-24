@@ -70,28 +70,42 @@ func approve(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
 		return fmt.Sprintf("Nothing was approved, because the approved requirement #%d already replaces one of the same clauses. If that issue is not needed any more, change its text, which ends its approval.", other), nil
 	}
 
+	changed := []int64{c.WorkItemID}
 	if !r.Approved {
 		if err := store.Approve(ctx, tx, c.WorkItemID, r, c.Actor, c.Created); err != nil {
 			return "", err
 		}
 	}
-	done := fmt.Sprintf("Approved the draft `%s`", r.Code)
-	if baseline {
-		return done + " as baseline, which made its clauses active.", store.Activate(ctx, tx, c.WorkItemID, r)
-	}
-	pr, merged, err := store.LandedPR(ctx, tx, c.WorkItemID)
+	answer, activate, err := afterApproval(ctx, tx, c, r, baseline)
 	if err != nil {
 		return "", err
 	}
+	if activate {
+		if changed, err = store.Activate(ctx, tx, c.WorkItemID, r); err != nil {
+			return "", err
+		}
+	}
+	return answer, store.ClausesChanged(ctx, tx, changed...)
+}
+
+// afterApproval says if the clauses become active at once, and what to answer.
+func afterApproval(ctx context.Context, tx pgx.Tx, c command.Call, r *store.Requirement, baseline bool) (answer string, activate bool, err error) {
+	done := fmt.Sprintf("Approved the draft `%s`", r.Code)
+	if baseline {
+		return done + " as baseline, which made its clauses active.", true, nil
+	}
+	pr, merged, err := store.LandedPR(ctx, tx, c.WorkItemID)
+	if err != nil {
+		return "", false, err
+	}
 	switch {
 	case pr == 0:
-		return done + ".", nil
+		return done + ".", false, nil
 	case !c.Created.After(merged): // Pit saw the merge first, but the approval was earlier.
-		return fmt.Sprintf("%s. Pull request #%d was merged after that, which made its clauses active.", done, pr),
-			store.Activate(ctx, tx, c.WorkItemID, r)
+		return fmt.Sprintf("%s. Pull request #%d was merged after that, which made its clauses active.", done, pr), true, nil
 	}
 	return fmt.Sprintf("%s, but pull request #%d was merged before that, so its clauses did not become active. "+
-		"If the pull request did what they say, write `/pit approve %s baseline`.", done, pr, r.Code), nil
+		"If the pull request did what they say, write `/pit approve %s baseline`.", done, pr, r.Code), false, nil
 }
 
 func retire(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {

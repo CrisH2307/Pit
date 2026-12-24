@@ -55,15 +55,12 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		if snap.IsPR || snap.State == domain.Gone {
 			return func(pgx.Tx) error { return nil }, nil
 		}
-		if old, _, err := db.Requirement(ctx, j.WorkItemID); err != nil {
+		old, _, err := db.Requirement(ctx, j.WorkItemID)
+		if err != nil {
 			return nil, err
-		} else if old != nil && (old.Active || old.Approves(domain.TextHash(snap.Title, snap.HTML))) {
-			return func(tx pgx.Tx) error {
-				if err := store.RequestComparison(ctx, tx, j.WorkItemID); err != nil { // The issue can be open again.
-					return err
-				}
-				return store.Request(ctx, tx, j.WorkItemID, store.Comment)
-			}, nil
+		}
+		if old != nil && (old.Active || old.Approves(domain.TextHash(snap.Title, snap.HTML))) {
+			return func(tx pgx.Tx) error { return store.Request(ctx, tx, j.WorkItemID, store.Comment) }, nil
 		}
 		text := domain.IssueText(snap.Title, snap.HTML)
 		r := store.Requirement{TextHash: domain.TextHash(snap.Title, snap.HTML)}
@@ -126,11 +123,13 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 					return err
 				}
 			}
-			isNew, err := store.SaveRequirement(ctx, tx, j.WorkItemID, r)
-			if err == nil {
-				err = store.RequestComparison(ctx, tx, j.WorkItemID) // Also if it is not new, because the issue can be open again.
+			if isNew, err := store.SaveRequirement(ctx, tx, j.WorkItemID, r); err != nil || !isNew {
+				return err
 			}
-			if err != nil || !isNew {
+			if old != nil && old.Approved { // Its clauses do not count any more.
+				return store.ClausesChanged(ctx, tx, j.WorkItemID)
+			}
+			if err := store.RequestComparison(ctx, tx, j.WorkItemID); err != nil {
 				return err
 			}
 			return store.ShowRequirement(ctx, tx, j.WorkItemID)

@@ -16,20 +16,21 @@ type Comparison struct {
 	Done        int          // how many clauses of other issues were compared
 	Unsure      bool         // A part of an AI answer was not usable or had no room for more.
 	Left        []Clause     // the clauses that were not compared yet, newest first
+	Waiting     bool         // Pit will compare more.
 	Reason      string       // why the last try failed, or empty
 }
 
 // Comparison returns what Pit has compared for an issue.
 func (s *Store) Comparison(ctx context.Context, workItemID int64) (c Comparison, err error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT not_compared, (SELECT author FROM snapshots WHERE work_item_id = $1 ORDER BY seq DESC LIMIT 1)
+		SELECT not_compared, EXISTS (SELECT FROM jobs WHERE work_item_id = $1 AND kind = 'compare' AND state <> 'done'), (SELECT author FROM snapshots WHERE work_item_id = $1 ORDER BY seq DESC LIMIT 1)
 		FROM current_requirements r WHERE work_item_id = $1 AND in_use
 			AND EXISTS (SELECT FROM clauses WHERE requirement_id = r.id AND retired_at IS NULL)`, workItemID)
 	if err != nil {
 		return c, err
 	}
 	inUse := false
-	if _, err := pgx.ForEachRow(rows, []any{&c.Reason, &c.Author}, func() error { inUse = true; return nil }); err != nil || !inUse {
+	if _, err := pgx.ForEachRow(rows, []any{&c.Reason, &c.Waiting, &c.Author}, func() error { inUse = true; return nil }); err != nil || !inUse {
 		return c, err
 	}
 	if c.Requirement, err = requirement(ctx, s.pool, workItemID); err != nil {
@@ -133,10 +134,10 @@ func saveWarning(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requiremen
 				SELECT ARRAY(SELECT text FROM clauses WHERE requirement_id = r.id) AS texts FROM requirements r
 				WHERE work_item_id = %[1]s_item AND EXISTS (SELECT FROM clauses WHERE requirement_id = r.id AND text = %[1]s_text)
 				ORDER BY revision DESC LIMIT 1) old
-			WHERE one_item = $1 AND two_item = $2 AND closed_at IS NULL AND %[2]s_text = $3 AND %[1]s_text <> ALL($4)
+			WHERE one_item = $1 AND two_item = $2 AND closed_at IS NULL AND %[2]s_text = $3 AND %[1]s_text <> ALL($4) AND $5 <> ALL(old.texts)
 				AND 1 = (SELECT count(*) FROM unnest(old.texts) t WHERE t <> ALL($4))
 				AND 1 = (SELECT count(*) FROM unnest($4::text[]) t WHERE t <> ALL(old.texts)))`, mine, other),
-		one.item, two.item, c.Old.Text, r.Clauses); err != nil {
+		one.item, two.item, c.Old.Text, r.Clauses, r.Clauses[c.Position-1]); err != nil {
 		return err
 	}
 	// The same words had this warning before.
@@ -198,14 +199,14 @@ func closeEarlier(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requireme
 	return err
 }
 
-// RequestComparison asks for a comparison of an issue. If its clauses count for others, the open drafts need a
+// RequestComparison asks for a comparison of some issues. If their clauses count for others, the open drafts need a
 // comparison with them too. A job that has nothing to compare ends at once.
-func RequestComparison(ctx context.Context, tx pgx.Tx, workItemID int64) error {
+func RequestComparison(ctx context.Context, tx pgx.Tx, issues ...int64) error {
 	compare := func(ctx context.Context, tx pgx.Tx, id int64) error { return RequestLater(ctx, tx, id, Compare, 0) }
 	return forEach(ctx, tx, compare, `
-		SELECT work_item_id FROM current_requirements WHERE work_item_id = $1 AND in_use UNION
+		SELECT work_item_id FROM current_requirements WHERE work_item_id = ANY($1) AND in_use UNION
 		SELECT d.work_item_id FROM current_requirements d JOIN current_requirements mine ON mine.repo_id = d.repo_id
-		WHERE mine.work_item_id = $1 AND mine.counts AND d.in_use AND NOT d.counts`, workItemID)
+		WHERE mine.work_item_id = ANY($1) AND mine.counts AND d.in_use AND NOT d.counts`, issues)
 }
 
 // CompareAgain asks for a comparison of each issue. It is meant for the start of the engine, because a changed setting

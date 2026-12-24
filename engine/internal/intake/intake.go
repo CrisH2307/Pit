@@ -202,6 +202,9 @@ func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 					return err
 				}
 			}
+			if !it.IsPR && changed.State {
+				return store.ClausesChanged(ctx, tx, j.WorkItemID)
+			}
 			if !it.IsPR {
 				return store.ShowRequirement(ctx, tx, j.WorkItemID)
 			}

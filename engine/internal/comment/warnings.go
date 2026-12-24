@@ -57,11 +57,11 @@ func compared(c store.Comparison) string {
 	if c.Requirement == nil {
 		return ""
 	}
-	if c.Requirement.Active && c.Reason == "" {
+	if c.Requirement.Active && c.Reason == "" && !c.Waiting {
 		c.Left = nil // The other issue says it. Pit does not write a new comment here for each new clause of the repository.
-		if c.Done == 0 {
-			return ""
-		}
+	}
+	if c.Requirement.Active && c.Done == 0 && len(c.Left) == 0 {
+		return "" // Pit does not write a new comment here when this changes.
 	}
 	if c.Done == 0 && len(c.Left) == 0 {
 		return "\n\nThere is no other active or approved clause to compare with."

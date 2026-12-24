@@ -26,18 +26,12 @@ func CurrentRequirement(ctx context.Context, tx pgx.Tx, workItemID int64) (*Requ
 	return requirement(ctx, tx, workItemID)
 }
 
-// Approve stores who approved a requirement and when they wrote the command.
+// Approve stores who approved a requirement and when they wrote the command. The caller must call ClausesChanged.
 func Approve(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requirement, actor string, at time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE requirements SET approved_by = $2, approved_at = $3 WHERE id = $1`, r.ID, actor, at); err != nil {
 		return fmt.Errorf("approve requirement %d: %w", r.ID, err)
 	}
-	if err := closeEarlier(ctx, tx, workItemID, r); err != nil {
-		return err
-	}
-	if err := RequestComparison(ctx, tx, workItemID); err != nil {
-		return err
-	}
-	return ShowRequirement(ctx, tx, workItemID)
+	return closeEarlier(ctx, tx, workItemID, r)
 }
 
 // OtherReplacement returns the issue whose approved requirement already replaces one of the same clauses, or 0.
@@ -58,27 +52,25 @@ func OtherReplacement(ctx context.Context, tx pgx.Tx, r *Requirement) (issue int
 	return issue, err
 }
 
-// Activate makes the clauses of an approved requirement count, and retires the ones that they replace.
-func Activate(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requirement) error {
+// Activate makes the clauses of an approved requirement count, and retires the ones that they replace. It returns the
+// issues that changed. The caller must call ClausesChanged for them.
+func Activate(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requirement) (changed []int64, err error) {
 	if _, err := tx.Exec(ctx, `UPDATE requirements SET activated_at = now() WHERE id = $1`, r.ID); err != nil {
-		return fmt.Errorf("activate requirement %d: %w", r.ID, err)
-	}
-	if err := RequestComparison(ctx, tx, workItemID); err != nil { // The issue can be closed. Then only this makes its clauses count.
-		return err
+		return nil, fmt.Errorf("activate requirement %d: %w", r.ID, err)
 	}
 	var number int
 	if err := tx.QueryRow(ctx, `SELECT number FROM work_items WHERE id = $1`, workItemID).Scan(&number); err != nil {
-		return err
+		return nil, err
 	}
-	changed := []int64{workItemID}
+	changed = append(changed, workItemID)
 	for _, c := range r.Replaces {
 		issue, err := retire(ctx, tx, c, fmt.Sprintf("replaced by #%d", number))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		changed = append(changed, issue)
 	}
-	return ShowRequirement(ctx, tx, changed...)
+	return changed, nil
 }
 
 // Retire ends an active clause of the same repository. It reports false if there is no such clause.
@@ -91,7 +83,7 @@ func Retire(ctx context.Context, tx pgx.Tx, workItemID int64, ref domain.ClauseR
 	if err != nil {
 		return false, err
 	}
-	return true, ShowRequirement(ctx, tx, issue)
+	return true, ClausesChanged(ctx, tx, issue)
 }
 
 // retire returns the ID of the issue of the clause. Its comment must change.
@@ -106,11 +98,28 @@ func retire(ctx context.Context, tx pgx.Tx, c Clause, reason string) (issue int6
 	return issue, err
 }
 
-// ShowRequirement asks for new comments on issues that changed, on the pull requests that name them, and on the issues
-// that share a warning with them. If an approver ever accepted one of them, other clauses may count now. Then the issues
-// that say with what they were compared need a new comment too. Name all issues in one call, because two calls in
-// one transaction can block another worker. Postgres then stops one of them, and its job runs again.
-func ShowRequirement(ctx context.Context, tx pgx.Tx, issues ...int64) error {
+// ShowRequirement asks for new comments on an issue, on the pull requests that name it, and on the issues that share a
+// warning with it.
+func ShowRequirement(ctx context.Context, tx pgx.Tx, issue int64) error {
+	return show(ctx, tx, false, issue)
+}
+
+// ShowEverywhere also asks for new comments on the other issues that say with what they were compared, if an approver
+// ever accepted one of these issues.
+func ShowEverywhere(ctx context.Context, tx pgx.Tx, issues ...int64) error {
+	return show(ctx, tx, true, issues...)
+}
+
+// ClausesChanged must be called when other clauses count now. Call it once at the end of a transaction with all issues,
+// because every caller must lock the jobs in the same order.
+func ClausesChanged(ctx context.Context, tx pgx.Tx, issues ...int64) error {
+	if err := RequestComparison(ctx, tx, issues...); err != nil {
+		return err
+	}
+	return ShowEverywhere(ctx, tx, issues...)
+}
+
+func show(ctx context.Context, tx pgx.Tx, everywhere bool, issues ...int64) error {
 	comment := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, Comment) }
 	return forEach(ctx, tx, comment, `
 		SELECT unnest($1::bigint[]) UNION
@@ -118,9 +127,9 @@ func ShowRequirement(ctx context.Context, tx pgx.Tx, issues ...int64) error {
 		SELECT one_item FROM warnings WHERE two_item = ANY($1) UNION
 		SELECT l.work_item_id FROM links l JOIN work_items pr ON pr.id = l.work_item_id
 		JOIN work_items w ON w.repo_id = pr.repo_id AND w.number = l.issue WHERE w.id = ANY($1) UNION
-		SELECT o.work_item_id FROM current_requirements o WHERE o.in_use AND (o.activated_at IS NULL OR o.not_compared <> '')
+		SELECT o.work_item_id FROM current_requirements o WHERE $2 AND o.in_use AND (o.activated_at IS NULL OR o.not_compared <> '')
 			AND EXISTS (SELECT FROM requirements r JOIN work_items w ON w.id = r.work_item_id
-				WHERE w.id = ANY($1) AND w.repo_id = o.repo_id AND r.approved_at IS NOT NULL)`, issues)
+				WHERE w.id = ANY($1) AND w.repo_id = o.repo_id AND r.approved_at IS NOT NULL)`, issues, everywhere)
 }
 
 func saveLinks(ctx context.Context, tx pgx.Tx, workItemID int64, issues []int) error {
@@ -157,6 +166,7 @@ func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, pr domain.Item, no
 	if err != nil {
 		return err
 	}
+	var changed []int64
 	for _, l := range links {
 		current, read := now[l.Number]
 		if l.ID == nil || !read || current.State == domain.Gone {
@@ -180,11 +190,16 @@ func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, pr domain.Item, no
 		} else if !same {
 			continue
 		}
-		if err := Activate(ctx, tx, *l.ID, r); err != nil {
+		more, err := Activate(ctx, tx, *l.ID, r)
+		if err != nil {
 			return err
 		}
+		changed = append(changed, more...)
 	}
-	return nil
+	if changed == nil {
+		return nil
+	}
+	return ClausesChanged(ctx, tx, changed...)
 }
 
 // SameText reports if the issue still has the text that a requirement came from. It uses the newest snapshot. If

@@ -399,6 +399,24 @@ func TestDecoyDoesNotHideAClash(t *testing.T) {
 	}
 }
 
+func TestUnchangedClauseDoesNotHideAClash(t *testing.T) {
+	const other = "Admins can delete invoices"
+	answer := func(position int) *ai.Answer {
+		return &ai.Answer{Output: fmt.Sprintf(`{"clashes": [{"new": "#2.%d", "old": "#1.1", "new_quote": "delete", "old_quote": "keep", "why": "x"}]}`, position)}
+	}
+	for name, first := range map[string]*ai.Answer{"both had a warning": nil, "only the changed one had a warning": answer(1)} {
+		t.Run(name, func(t *testing.T) {
+			p := start(t)
+			p.approve(p.issue("", keep), " baseline")
+			p.ai.answer = first
+			two := p.issue("", remove, other)
+			p.ai.answer = answer(2)
+			p.rewrite(two, "", "Users can erase their account", other)
+			p.shows(two, "**W1** was open on an earlier text", "**Warning W2:** `#2.2`")
+		})
+	}
+}
+
 func TestOneNewClauseForTwoOldOnes(t *testing.T) {
 	p := start(t)
 	p.approve(p.issue("", keep), " baseline")
@@ -440,11 +458,83 @@ func TestActiveIssueStaysUpToDate(t *testing.T) {
 	p.ai.answer = &ai.Answer{Reason: "the AI is off", Again: time.Hour}
 	p.approve(p.issue("", "Another"), "")
 	p.edit(one, func(it *domain.Item) { it.Title = "New title" })
+	p.hides(one, "There is no other", "Not compared") // The other issue says it.
+	if err := p.db.CompareAgain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p.work()
 	p.shows(one, "**Not compared** with `#2.1`, because the AI is off.")
 	p.ai.answer = nil
 	p.exec(`UPDATE jobs SET run_after = now() WHERE kind = 'compare' AND work_item_id = (SELECT id FROM work_items WHERE number = 2)`)
 	p.work()
 	p.hides(one, "There is no other", "Not compared")
+}
+
+func TestActiveIssueSaysWhatWaits(t *testing.T) {
+	p := start(t)
+	for range 3 {
+		p.approve(p.issue("", numbers(20)...), " baseline")
+	}
+	run := p.runner.Handlers[store.Compare]
+	delete(p.runner.Handlers, store.Compare)
+	four := p.issue("", remove)
+	p.approve(four, " baseline")
+	p.shows(four, "ACTIVE", "**Not compared yet** with `#3.1`")
+	p.runner.Handlers[store.Compare] = run
+	p.work()
+	p.shows(four, "Compared with 60 active")
+	p.hides(four, "Not compared")
+}
+
+func TestOldReasonGoesAway(t *testing.T) {
+	p := start(t)
+	p.runner.Handlers[store.Compare] = compare.Run(p.db, nil, func(string) bool { return true })
+	p.approve(p.issue("", "First"), " baseline")
+	p.approve(p.issue("", "Second"), " baseline")
+	p.runner.Handlers[store.Compare] = compare.Run(p.db, p.ai, func(string) bool { return true })
+	if err := p.db.CompareAgain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p.work()
+	p.asked(1)
+	p.ai.answer = &ai.Answer{Reason: "the AI is off", Again: time.Hour}
+	p.approve(p.issue("", "Third"), " baseline")
+	p.hides(1, "no AI is set up")
+	p.hides(2, "no AI is set up")
+}
+
+// An AI server that is busy must not make Pit read all comments again and again.
+func TestFailureTouchesOnlyItsOwnComment(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	for range 5 {
+		p.issue("", "A draft")
+	}
+	seven := p.issue("", "Another")
+	p.ai.answer = &ai.Answer{Reason: "the AI is off", Again: time.Hour}
+	p.approve(p.issue("", "Last"), " baseline")
+	p.approve(seven, "")
+	comments := regexp.MustCompile(`/issues/(\d+)/comments`)
+	reads := func(do func()) int {
+		before := len(p.fake.Requests())
+		items := map[string]bool{}
+		do()
+		for _, r := range p.fake.Requests()[before:] {
+			if m := comments.FindStringSubmatch(r); m != nil {
+				items[m[1]] = true
+			}
+		}
+		return len(items)
+	}
+	if n := reads(func() {
+		p.exec(`UPDATE jobs SET run_after = now() WHERE kind = 'compare' AND work_item_id = (SELECT id FROM work_items WHERE number = 7)`)
+		p.work()
+	}); n != 1 {
+		t.Errorf("a failure reads %d comments, want 1", n)
+	}
+	if n := reads(func() { p.edit(1, func(it *domain.Item) { it.Title = "New title" }) }); n != 1 {
+		t.Errorf("a new title of an active issue reads %d comments", n)
+	}
 }
 
 func TestIncompleteAnswerShowsOnBothIssues(t *testing.T) {
