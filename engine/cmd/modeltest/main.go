@@ -44,7 +44,7 @@ const (
 	maxFalse    = 1
 	goodCalls   = 2  // Pit also gives a model two calls for one text.
 	refusals    = 10 // in a row. Free servers are often busy, and Pit also waits for them.
-	longestWait = 5 * time.Minute
+	longestWait = 15 * time.Minute
 )
 
 func main() {
@@ -96,7 +96,7 @@ func (p *patient) Ask(ctx context.Context, q ai.Question) (ai.Answer, error) {
 		wait := 5 * time.Second
 		if t.Refused {
 			refused++
-			if refused == refusals || t.Again > longestWait {
+			if refused == refusals || !t.Busy || t.Again > longestWait {
 				return ai.Answer{}, fmt.Errorf("the test stopped, because %s", t.Reason)
 			}
 			wait = t.Again

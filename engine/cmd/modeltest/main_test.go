@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -150,12 +151,17 @@ func TestSettings(t *testing.T) {
 	if err := os.WriteFile(noAI, []byte(`{"approvers": ["a"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	nobody := filepath.Join(dir, "nobody.json")
+	if err := os.WriteFile(nobody, []byte(`{"approvers": ["a"], "ai": {"address": "http://127.0.0.1:1", "models": [{"name": "m", "answers": ["m"], "input_price": 0, "output_price": 0, "max_output_tokens": 9}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct{ policy, want string }{
-		"not set": {"", "PIT_POLICY_FILE is not set"},
-		"no file": {filepath.Join(dir, "x"), "PIT_POLICY_FILE: "},
-		"no AI":   {noAI, "the policy file has no AI"},
+		"nobody there": {nobody, "the test stopped, because Pit cannot reach the AI server"},
+		"not set":      {"", "PIT_POLICY_FILE is not set"},
+		"no file":      {filepath.Join(dir, "x"), "PIT_POLICY_FILE: "},
+		"no AI":        {noAI, "the policy file has no AI"},
 	} {
-		err := run(t.Context(), func(name string) string { return map[string]string{"PIT_POLICY_FILE": tc.policy}[name] }, &strings.Builder{}, sleep)
+		err := run(t.Context(), func(name string) string { return map[string]string{"PIT_POLICY_FILE": tc.policy}[name] }, &strings.Builder{}, func(context.Context, time.Duration) error { return errors.New("it waits") })
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}

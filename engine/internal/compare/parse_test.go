@@ -42,7 +42,7 @@ func TestParse(t *testing.T) {
 		"no room for more":     {slices.Repeat([]string{good}, 10), 1, false},
 		"more than it may say": {append(slices.Repeat([]string{one("#12.1", "#3.9", "a", "b", "x")}, 10), good), 0, false},
 	} {
-		list, complete, err := parse(`{"clashes": [`+strings.Join(tc.clashes, ",")+`]}`, 12, r, group)
+		list, complete, err := parse(`{"effects": ["#12.1: x"], "clashes": [`+strings.Join(tc.clashes, ",")+`]}`, 12, r, group)
 		if err != nil || len(list) != tc.want || complete != tc.complete {
 			t.Errorf("%s: %+v, %v, %v", name, list, complete, err)
 		}
