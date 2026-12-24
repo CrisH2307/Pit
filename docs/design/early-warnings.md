@@ -1,6 +1,6 @@
 # Early warnings and release v0.1
 
-Status: waiting for approval. This is the "early warnings" and "Release v0.1" part of section 14 in `SPEC.md`: AC16, and the last part of AC30 (a friend installs Pit from the README alone). It comes after the four PRs of `docs/design/requirements.md` (#12).
+Status: approved on 2026-12-24. Two details changed while building, and this text has the new version: the groups of clauses and the numbers of warnings. This is the "early warnings" and "Release v0.1" part of section 14 in `SPEC.md`: AC16, and the last part of AC30 (a friend installs Pit from the README alone). It comes after the four PRs of `docs/design/requirements.md` (#12).
 
 ## Goal
 
@@ -46,7 +46,7 @@ result -> warnings -> comment
 - The new clauses of an issue are compared with every active clause, and with every approved clause of another open issue. Drafts of other issues are not included.
 - Pit compares when a draft is saved, and again when it is approved. The second time finds clashes between two issues that were both drafts at first (AC16). It also compares when a closed issue is opened again, and when clauses become active.
 - A clause and the clause that it supersedes are not compared.
-- The old clauses are in fixed groups of up to 50. A new clause does not move the others, so Pit does not pay twice for the same group. It asks about the newest group first.
+- One call has up to 50 old clauses, newest first. Pit remembers each clause that was compared, so after a stop or a new clause it only asks about what is missing.
 - One job makes one call and then asks for the next group. A slow model or a restart loses at most one call.
 - The search index that finds the most similar clauses first comes in v0.3, and you write it.
 
@@ -68,8 +68,8 @@ result -> warnings -> comment
 
 **Warnings**
 
-- A warning belongs to the exact words of two clauses in two issues. It has a number that never changes, for example W4. If only the position of a clause changes, the warning stays.
-- If an edit changes the words of a clause, its warnings stay visible until the new comparison is complete. If the AI finds the clash again, the warning keeps its number. If not, the comment says "W4 was open on the earlier text and was not found again. Check it." This line stays until an approver approves the new text or dismisses W4. So nobody can hide a clash by changing a few words.
+- A warning belongs to the exact words of two clauses in two issues. Its number, for example W4, always means the same two sentences. So nobody can dismiss words that they did not see. If only the position of a clause changes, the warning stays.
+- If an edit changes the words of a clause, its warnings stay visible until the new comparison is complete. If the AI finds the clash in the new words, a warning with a new number takes its place. If not, the comment says "W4 was open on the earlier text and was not found again. Check it." This line stays until an approver approves the new text or dismisses W4. So nobody can hide a clash by changing a few words.
 - A dismissed warning stays dismissed as long as both clauses have the same words, also if the AI model changes. The reason and the approver are stored.
 - If the new issue supersedes the old clause, the warning closes. If somebody removes that line, Pit compares again.
 - If an issue is closed, its warnings and its approved clauses do not count until it is opened again. Active clauses always count.
@@ -81,7 +81,7 @@ result -> warnings -> comment
 **New tables**
 
 - `warnings`: both clauses, quotes, reason, state, and who dismissed it and why.
-- `comparisons`: requirement, group, state, and the reason if it was not compared. Without it, Pit could not know after a restart what was compared.
+- `comparisons`: which clauses were compared, and if the answer was complete. Without it, Pit could not know after a restart what was compared.
 - `analyses` gets a column for the kind of call, and `jobs` gets the kind `compare`.
 
 ## Tests, written first
