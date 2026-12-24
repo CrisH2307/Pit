@@ -59,7 +59,7 @@ func parseIssue(s string) (n int, ok bool) {
 }
 
 // Replaced returns the clauses that an issue names in lines like "Supersedes: #12.2". It reports false if such a line
-// has a number that Pit does not read, or if there are too many. Otherwise the old clause would stay active and nobody
+// has no number, or one that Pit does not read, or if there are too many. Otherwise the old clause would stay active and nobody
 // would notice.
 func Replaced(html string) (found []ClauseRef, ok bool) {
 	seen, _ := lines(html)
@@ -68,10 +68,13 @@ func Replaced(html string) (found []ClauseRef, ok bool) {
 			continue
 		}
 		var here []ClauseRef
-		if m := replaceLine.FindStringSubmatch(l.text); m != nil {
+		m := replaceLine.FindStringSubmatch(l.text)
+		if m != nil {
 			here = read(m[1], ParseClauseRef)
 		}
-		if len(here) < strings.Count(l.text, "#") {
+		// The numbers can also be in the next line, below a heading, or without the sign #.
+		empty := len(here) == 0 && (m != nil || strings.EqualFold(l.text, "supersedes"))
+		if empty || len(here) < strings.Count(l.text, "#") {
 			return nil, false
 		}
 		found = append(found, here...)

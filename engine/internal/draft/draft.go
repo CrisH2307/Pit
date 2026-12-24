@@ -65,7 +65,7 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		var answer ai.Answer
 		replaced, ok := domain.Replaced(snap.HTML)
 		if !ok {
-			r.Reason = "Pit cannot read the line that begins with Supersedes. Write it like `Supersedes: #12.1, #12.2`, with at most 20 clauses"
+			r.Reason = "Pit cannot read the line that begins with Supersedes. Write it like `Supersedes: #12.1, #12.2`, with at most 20 clauses, or delete it"
 			replaced = nil
 		}
 		for _, ref := range replaced {
