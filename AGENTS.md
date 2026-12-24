@@ -10,8 +10,8 @@ Pit is a GitHub App and merge queue that checks pull requests against approved r
 - No em dashes or en dashes anywhere. Short, plain sentences.
 - No secrets. No new dependency, permission, secret, CI trigger or unpinned action without asking first.
 - PR title `NEEDS_CRIS_REVIEW | <plain sentence> (#issue)`; body = `.github/pull_request_template.md`.
-- Ready = every required CI job green on the first run, plus two reviews at the head commit. There is no CI yet. The first
-  code PR proposes the jobs, and until then the PR says which checks ran locally.
+- Ready = every required CI job green on the first run, plus two reviews at the head commit. The
+  required job is `check` in `.github/workflows/ci.yml`.
 - Safety paths (need `[DEV REVIEW]` and an independent review): landing, the runner, job leases and
   fencing tokens, migrations, command permissions, and the rule that AI output never approves a merge.
 - Every PR names the AC numbers from section 12 of `SPEC.md` that it covers. Write the acceptance test first.
@@ -21,4 +21,11 @@ Pit is a GitHub App and merge queue that checks pull requests against approved r
 
 ## Build and test
 
-There is no code yet. The first code PR adds the exact build, lint, type check and test commands here.
+Run these from the repository root. CI runs the same commands.
+
+```
+test -z "$(gofmt -l .)"
+go vet ./...
+go build -o bin/ ./...
+go test -race ./...
+```
