@@ -32,8 +32,12 @@ func warnings(v View) string {
 		fmt.Fprintf(&b, "\n\n**Warning W%d:** %s may clash with %s\n\n%s", w.Number, "`"+w.Mine.String()+"`", "`"+w.Other.String()+"`",
 			fenced(wrap(w.Mine.String()+"  ", w.Text)+wrap(w.Other.String()+"  ", w.Other.Text)+"\n"+wrap("Why (written by AI): ", w.Why)))
 	}
-	if n := len(open) - maxWarnings; n > 0 {
-		fmt.Fprintf(&b, "\n\nThere are %d more warnings. They appear here when others are solved.", n)
+	if len(open) > maxWarnings {
+		var more []string
+		for _, w := range open[maxWarnings:] {
+			more = append(more, fmt.Sprintf("W%d", w.Number))
+		}
+		b.WriteString("\n\nMore warnings: " + cut(more) + ". Their text appears here when others are solved.")
 	}
 	if len(open) > 0 {
 		b.WriteString("\n\nTo solve a warning, change one of the two issues. An active clause changes only through another issue with a line like `Supersedes: #1.2`. If it is no problem, an approver writes `/pit dismiss W4 <reason>` with the number of the warning.")
