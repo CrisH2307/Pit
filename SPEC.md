@@ -233,7 +233,7 @@ Cost controls:
 - the text touches deletion, money, login or personal data
 - the cheap model reports a possible conflict, which needs confirmation
 
-Never escalate on the model's own confidence. The dangerous error is a cheap model that wrongly says "clear", so the evaluation runs both levels on every item and counts these silent misses. Record provider, model and prompt version for each result. Free providers are allowed only for public repositories, set in the policy file.
+Never escalate on the model's own confidence. The dangerous error is a cheap model that wrongly says "clear", so the evaluation runs both levels on every item and counts these silent misses. Record provider, model and prompt version for each result. Text from a private repository goes to an AI only if the policy file says `"private_repositories": true`. Pit asks GitHub before each question, because an owner can make a repository private at any time. Free providers are for public repositories only.
 
 **Rate limits.** One token bucket per destination: GitHub writes, Slack, each AI provider. Slack allows about one message per second per channel. When a bucket is empty the job returns to the queue with a later start time. It never sleeps while holding a lease. Always obey `Retry-After`.
 

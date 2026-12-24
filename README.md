@@ -58,12 +58,12 @@ For something that already exists, write `/pit approve <code> baseline`. Its cla
 
 Pit does not compare pull requests with the clauses yet.
 
-**What goes to the AI.** If you set up an AI, Pit sends the title and the text of each such issue to that provider, as people see them on GitHub. Pit sends no code, no comments and no names of authors. Do not use a provider that keeps or trains on your text if the repository is private.
+**What goes to the AI.** If you set up an AI, Pit sends the title and the text of each such issue to that provider, as people see them on GitHub. Pit sends no code, no comments and no names of authors. If the repository is private, Pit sends nothing until you set `private_repositories` to `true` in the policy file. Do this only if the provider does not keep your text and does not train on it. Free providers often do.
 
 **Policy file.** It says who may give commands, and which AI Pit may use. Copy [`policy/example.json`](policy/example.json) to a place outside the tested repository and change it. Pit reads it only at the start and refuses to start if something is wrong.
 
 - `approvers`: GitHub names, without `@`. If one of them renames their account, change the file at once, because another person can then take the old name.
-- `ai`: optional. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out. Pit uses at most a tenth of it per day, and at most half of that for issues that people opened who are not approvers. It sends at most 5 different texts per issue and day.
+- `ai`: optional. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out. Pit uses at most a tenth of it per day, and at most half of that for issues that people opened who are not approvers. It sends at most 5 different texts per issue and day. `private_repositories` is described above.
 
 Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`.
 

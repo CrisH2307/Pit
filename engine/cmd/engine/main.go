@@ -86,7 +86,7 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	}
 	var model draft.AI // stays nil without an AI
 	if rules.AI != nil {
-		model = ai.New(*rules.AI, aiKey, db, log)
+		model = ai.New(*rules.AI, aiKey, gh.IsPrivate, db, log)
 	}
 
 	// If one part cannot go on, the others stop too.

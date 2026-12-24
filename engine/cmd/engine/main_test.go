@@ -243,6 +243,12 @@ func TestRunDraftsWithTheAI(t *testing.T) {
 		t.Fatalf("comments: %+v", fake.Comments(number))
 	}
 	write("PIT_AI_KEY_FILE", "visibletext\n")
+	fake.Private.Store(true)
+	runUntil(t, vars, shows("the repository is private"))
+	if !shows("the repository is private")() {
+		t.Fatalf("comments: %+v", fake.Comments(number))
+	}
+	fake.Private.Store(false)
 	runUntil(t, vars, shows("#1.1  It works."))
 	if !shows("#1.1  It works.")() || !shows("1 of 5 specified")() {
 		t.Fatalf("comments: %+v", fake.Comments(number))

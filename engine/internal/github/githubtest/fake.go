@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,7 +68,8 @@ type Comment struct {
 
 // Server holds the state. Its methods are safe for use by many goroutines.
 type Server struct {
-	URL string
+	URL     string
+	Private atomic.Bool // the repository is private
 
 	mu     sync.Mutex
 	now    time.Time
@@ -279,7 +281,7 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 		answer(w, 201, map[string]any{"token": token})
 	}))
 	mux.HandleFunc("GET "+repo, s.signedIn(func(w http.ResponseWriter, r *http.Request) {
-		answer(w, 200, map[string]any{"full_name": Repo, "default_branch": DefaultBranch})
+		answer(w, 200, map[string]any{"full_name": Repo, "default_branch": DefaultBranch, "private": s.Private.Load()})
 	}))
 	mux.HandleFunc("GET "+repo+"/issues", s.signedIn(s.listIssues))
 	mux.HandleFunc("GET "+repo+"/pulls", s.signedIn(s.listPulls))
