@@ -89,7 +89,8 @@ func issue(v View) string {
 	if r.Approved {
 		return fmt.Sprintf("**Pit: APPROVED** requirement #%d\n\n%s\n\n"+
 			"Next: the clauses become active when a pull request with the line `Requirement: #%d` is merged into the target branch. "+
-			"If the text of this issue changes before that, it needs a new approval.", v.Number, block(v.Number, r), v.Number)
+			"If the text of this issue changes before that, it needs a new approval. "+
+			"If this exists already, an approver writes `/pit approve %s baseline`.", v.Number, block(v.Number, r), v.Number, r.Code)
 	}
 	note := ""
 	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {

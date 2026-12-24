@@ -146,7 +146,7 @@ func (p *pit) shows(n int, parts ...string) {
 	}
 }
 
-var codeInText = regexp.MustCompile("`/pit approve ([a-z2-7]{8})`")
+var codeInText = regexp.MustCompile("`/pit approve ([a-z2-7]{8})[ `]")
 
 func (p *pit) code(n int) string {
 	p.Helper()
@@ -512,9 +512,13 @@ func TestClosedAndOpenAgainStaysApproved(t *testing.T) {
 
 // Pit sees the approval and the merge in the same poll. The real order counts.
 func TestApproveAndMergeInOnePoll(t *testing.T) {
-	for _, approvedFirst := range []bool{true, false} {
+	for i := range 4 {
+		approvedFirst, commandJobFirst := i%2 == 0, i/2 == 0
 		p := start(t)
 		n := p.issue("", "a")
+		if commandJobFirst {
+			p.say(n, boss, "/pit hello") // Now the job for the commands of this issue is older than the one of the merge.
+		}
 		pr := p.open(true, "Requirement: #1")
 		text := "/pit approve " + p.code(n)
 		if approvedFirst {
@@ -527,11 +531,14 @@ func TestApproveAndMergeInOnePoll(t *testing.T) {
 		p.sync()
 		if approvedFirst {
 			p.mustHave("1.1 a")
-			p.shows(n, "ACTIVE", "was merged after that")
+			p.shows(n, "ACTIVE")
 			p.shows(pr, "Requirement #1: active")
 		} else {
 			p.mustHave("")
-			p.shows(n, "APPROVED", "was merged before that")
+			p.shows(n, "APPROVED")
+			p.shows(pr, "had no approval at the merge")
+			p.approve(n, " baseline")
+			p.mustHave("1.1 a")
 		}
 	}
 }

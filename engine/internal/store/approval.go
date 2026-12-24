@@ -26,9 +26,9 @@ func CurrentRequirement(ctx context.Context, tx pgx.Tx, workItemID int64) (*Requ
 	return requirement(ctx, tx, workItemID)
 }
 
-// Approve stores who approved a requirement.
-func Approve(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requirement, actor string) error {
-	if _, err := tx.Exec(ctx, `UPDATE requirements SET approved_by = $2, approved_at = now() WHERE id = $1`, r.ID, actor); err != nil {
+// Approve stores who approved a requirement and when they wrote the command.
+func Approve(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requirement, actor string, at time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE requirements SET approved_by = $2, approved_at = $3 WHERE id = $1`, r.ID, actor, at); err != nil {
 		return fmt.Errorf("approve requirement %d: %w", r.ID, err)
 	}
 	return ShowRequirement(ctx, tx, workItemID)
@@ -117,7 +117,7 @@ func saveLinks(ctx context.Context, tx pgx.Tx, workItemID int64, issues []int) e
 }
 
 // Landed is called once, when Pit first sees that a pull request was merged. If this was into the target branch,
-// the requirements that it names become active if an approver accepted their current text. Now holds what GitHub says about these issues after the
+// the requirements that it names become active if an approver accepted their current text before that. Now holds what GitHub says about these issues after the
 // merge. It must run inside Finish.
 func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, pr domain.Item, now map[int]domain.Item) error {
 	if err := LockClauses(ctx, tx); err != nil {
@@ -148,6 +148,12 @@ func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, pr domain.Item, no
 			return err
 		}
 		if r == nil || r.Active || !r.Approved {
+			continue
+		}
+		var late bool // Pit can see the approval first, although the merge was earlier.
+		if err := tx.QueryRow(ctx, `SELECT approved_at > $2 FROM requirements WHERE id = $1`, r.ID, pr.MergedAt).Scan(&late); err != nil {
+			return err
+		} else if late {
 			continue
 		}
 		if same, err := SameText(ctx, tx, *l.ID, r, &current); err != nil {

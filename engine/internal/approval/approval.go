@@ -71,7 +71,7 @@ func approve(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
 	}
 
 	if !r.Approved {
-		if err := store.Approve(ctx, tx, c.WorkItemID, r, c.Actor); err != nil {
+		if err := store.Approve(ctx, tx, c.WorkItemID, r, c.Actor, c.Created); err != nil {
 			return "", err
 		}
 	}
