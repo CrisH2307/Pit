@@ -124,7 +124,7 @@ On GitHub Free, rulesets exist only for public repositories. Where they are miss
 
 An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remain readable for 7 years after creation`.
 
-1. The analyzer drafts clauses and lists what is unclear: actor, trigger, outcome, limits, example.
+1. The analyzer drafts clauses and lists what is unclear: actor, trigger, outcome, limits, example. If the issue has a list below a heading `Requirements`, these are the clauses and no AI is asked. Pit reads only what a person sees on GitHub, so hidden HTML comments are left out. A ticked box is not a new text. An issue whose text is older than Pit's first scan is read after its next edit. If there is no draft, the comment says "Not analysed" and why.
 2. The bot asks specific questions, such as "Should invoices survive account deletion?"
 3. A maintainer approves with `/pit approve <revision-hash>`. The hash prevents approving text that changed after it was read.
 4. Editing the issue creates a new unapproved revision and pauses linked PRs.
@@ -184,7 +184,7 @@ Separate scores and no total. Technical difficulty comes last because it affects
 | Score | Rule | Shown as |
 |---|---|---|
 | **Confidence (PR)** | Clauses with a passing check at this head | "3 of 4 checked, 1 failed" |
-| **Confidence (issue)** | Present fields among actor, trigger, outcome, limits, example | "3 of 5 specified" |
+| **Confidence (issue)** | Present fields among actor, trigger, outcome, limits, example. "Unknown" if a person wrote the clauses, because no analyzer looked for the fields | "3 of 5 specified (missing: limits, example)" |
 | **Importance** | P0 = 8, P1 = 6, P2 = 3, P3 = 1, plus up to 2 for blocked issues | 0 to 10, or "Not set" |
 | **Hazard** | Highest matching rule: confirmed clash 10; deletion, migration or auth 8; public API 6; other code 3; docs 1 | 0 to 10 |
 | **Technical difficulty** (after v0.3) | Up to 4 for size, 3 for modules touched, 3 for shared tables or routes | 0 to 10 |
@@ -304,8 +304,8 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `deliveries` | delivery ID (unique), event, item number, time. The payload is not kept, because it is only a hint |
 | `repos` | name, times of the first and the last poll, target branch. Later: its SHA, mode, queue status, policy version |
 | `work_items` | PR or issue number |
-| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, head SHA, base branch, time. Later: base SHA |
-| `requirements`, `clauses` | issue, revision hash, text, entities, approver, status, superseded clause |
+| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, author, head SHA, base branch, time. Later: base SHA |
+| `requirements`, `clauses` | issue, revision, hash of the text, clauses, questions, fields that are present, or the reason why there is no draft. Later: entities, approver, status, superseded clause |
 | `checks` | clause, version, steps, assertions, source |
 | `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
 | `runs`, `check_results` | SHA, tree, image, suite version, result, log location, seconds |
