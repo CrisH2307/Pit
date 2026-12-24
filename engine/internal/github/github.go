@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,6 +34,7 @@ var errSignIn = errors.New("GitHub did not accept the App's sign-in")
 type Wait struct {
 	For    time.Duration
 	Reason string
+	limit  bool // A rate limit is for all requests, not only for this one.
 }
 
 func (w *Wait) Error() string {
@@ -61,6 +63,8 @@ type Client struct {
 	mu      sync.Mutex
 	token   string
 	expires time.Time
+
+	blocked atomic.Pointer[time.Time] // No requests before this time.
 }
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
@@ -137,6 +141,11 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) (http
 }
 
 func (c *Client) send(ctx context.Context, auth, method, path string, in, out any) (http.Header, error) {
+	if until := c.blocked.Load(); until != nil {
+		if left := time.Until(*until); left > 0 {
+			return nil, &Wait{For: left, Reason: "rate limit"}
+		}
+	}
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -162,14 +171,18 @@ func (c *Client) send(ctx context.Context, auth, method, path string, in, out an
 		if errors.As(err, &u) {
 			err = u.Err // The rest repeats the address.
 		}
-		return nil, &Wait{outageWait, err.Error()}
+		return nil, &Wait{For: outageWait, Reason: err.Error()}
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
 	if err != nil {
-		return nil, &Wait{outageWait, "the answer stopped in the middle"}
+		return nil, &Wait{For: outageWait, Reason: "the answer stopped in the middle"}
 	}
 	if err := check(res, data); err != nil {
+		if wait, ok := err.(*Wait); ok && wait.limit {
+			until := time.Now().Add(wait.For)
+			c.blocked.Store(&until)
+		}
 		return nil, err
 	}
 	if out != nil {
@@ -194,9 +207,9 @@ func check(res *http.Response, body []byte) error {
 			strings.Contains(strings.ToLower(answer.Message), "rate limit"))
 	switch {
 	case limited:
-		return &Wait{limit(res.Header), "rate limit"}
+		return &Wait{limit(res.Header), "rate limit", true}
 	case code >= 500:
-		return &Wait{outageWait, res.Status}
+		return &Wait{For: outageWait, Reason: res.Status}
 	case code == http.StatusNotFound, code == http.StatusGone, code >= 300 && code < 400:
 		return ErrNotFound
 	}
@@ -236,7 +249,7 @@ func (c *Client) installationToken(ctx context.Context) (string, error) {
 	var installation struct{ ID int64 }
 	if _, err := c.send(ctx, jwt, http.MethodGet, c.path("/installation"), nil, &installation); err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return "", fmt.Errorf("the App is not installed on %s", c.repo)
+			return "", fmt.Errorf("the App is not installed on %s, or the repository was renamed", c.repo)
 		}
 		return "", err
 	}

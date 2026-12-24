@@ -82,7 +82,7 @@ func TestWithdrawnTokenIsReplaced(t *testing.T) {
 	if err := c.CheckRepo(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	fake.RevokeToken()
+	fake.RevokeTokens()
 	if err := c.CheckRepo(t.Context()); err == nil {
 		t.Fatal("the old token still works")
 	}
@@ -123,6 +123,39 @@ func TestWaits(t *testing.T) {
 				t.Fatalf("error = %v, want a wait of %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestRateLimitStopsAllRequests(t *testing.T) {
+	c, fake := client(t)
+	fake.Fault(func(w http.ResponseWriter, _ *http.Request) bool {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	})
+	var wait *github.Wait
+	for range 5 {
+		if err := c.CheckRepo(t.Context()); !errors.As(err, &wait) || wait.For < 59*time.Minute {
+			t.Fatalf("error = %v, want a wait of one hour", err)
+		}
+	}
+	if n := len(fake.Requests()); n != 1 {
+		t.Fatalf("Pit sent %d requests during the limit, want 1", n)
+	}
+}
+
+func TestNextPageOnAnotherServer(t *testing.T) {
+	c, fake := client(t)
+	fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/pulls") {
+			return false
+		}
+		w.Header().Set("Link", `<http://127.0.0.1:1/x>; rel="next"`)
+		w.Write([]byte("[]"))
+		return true
+	})
+	if _, err := c.Heads(t.Context()); err == nil || !strings.Contains(err.Error(), "another server") {
+		t.Fatalf("error = %v, want one about another server", err)
 	}
 }
 
