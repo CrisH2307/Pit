@@ -84,7 +84,7 @@ These rules must never be broken.
 3. Return 202 within 1 second. GitHub marks a delivery failed after 10 seconds and does not retry it.
 In both cases the job fetches current state from GitHub. A payload is only a hint, so duplicates and wrong order do no harm.
 
-If an event arrives while a refresh is running, the refresh must run again. Use `wanted_rev` and `done_rev` counters per object.
+If an event arrives while a refresh is running, the refresh must run again. Use `wanted_rev` and `done_rev` counters per object and job type.
 
 ### 3.2 Jobs
 
@@ -301,11 +301,11 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 |---|---|
 | `deliveries` | delivery ID (unique), event, payload, time |
 | `repos` | target branch, its SHA, mode, queue status, policy version |
-| `work_items` | PR or issue number, state, `wanted_rev`, `done_rev` |
+| `work_items` | PR or issue number, state |
 | `snapshots` | item, number, head SHA, base SHA, body hash |
 | `requirements`, `clauses` | issue, revision hash, text, entities, approver, status, superseded clause |
 | `checks` | clause, version, steps, assertions, source |
-| `jobs` | type, input hash, state, lease, fencing token, attempts, estimate |
+| `jobs` | one row per item and type: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
 | `budgets` | period, limit, reserved, used |
 | `runs`, `check_results` | SHA, tree, image, suite version, result, log location, seconds |
 | `analyses`, `scores`, `pair_findings` | input hash, model, prompt version, output, reasons |
