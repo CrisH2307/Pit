@@ -353,6 +353,7 @@ func TestTwoCallsCannotUseTheSameMoney(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer hold.Rollback(t.Context())
 	if _, err := hold.Exec(t.Context(), `SELECT pg_advisory_xact_lock(7481002)`); err != nil {
 		t.Fatal(err)
 	}
