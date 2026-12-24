@@ -28,8 +28,8 @@ const (
 	callTime     = 45 * time.Second
 	saveTime     = 5 * time.Second
 	maxAnswer    = 1 << 20
-	busyWait     = time.Minute      // The server has too much to do, or its answer was bad.
-	outageWait   = 10 * time.Minute // The next call can be the last one for this text, so give the server time.
+	busyWait     = time.Minute      // The server is busy, or the answer was bad or from a wrong model.
+	outageWait   = 10 * time.Minute // The server did not answer, or not correctly. Give it time, because a text has only 2 calls.
 	settingsWait = time.Hour        // The server refused the request, for example because of a wrong key.
 )
 
@@ -92,7 +92,7 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 	r, err := c.Store.ReserveCall(ctx, store.Call{
 		Settings: hash(settings), PromptVersion: q.PromptVersion, InputHash: hash(q.Input), Model: model.Name,
 		WorkItemID: q.WorkItemID, ByApprover: q.ByApprover,
-		// A token is at least one byte, so the length of the request is more than its number of tokens.
+		// A token is at least one byte, so the request has at most as many tokens as bytes.
 		Cost: cost(model, len(body), model.MaxOutputTokens),
 	}, millionths(*c.rules.MonthlyBudget*1e6))
 	if err != nil || r.ID == 0 {
@@ -125,12 +125,13 @@ func hash(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// cost returns the price in millionths of a US dollar. A price per million tokens is the same number per token.
+// cost returns the price in millionths of a US dollar. A price of 3 dollars per million tokens is 3
+// millionths of a dollar per token.
 func cost(m policy.Model, input, output int) int64 {
 	return millionths(math.Ceil(float64(input)**m.InputPrice + float64(output)**m.OutputPrice))
 }
 
-// millionths limits a number to one million dollars, so that sums of it always fit.
+// millionths limits a number to one million dollars, so that a very high setting cannot overflow.
 func millionths(n float64) int64 { return int64(min(n, 1e12)) }
 
 // call sends one request.

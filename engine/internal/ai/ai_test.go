@@ -388,7 +388,7 @@ func TestTwoCallsCannotUseTheSameMoney(t *testing.T) {
 }
 
 func TestLimits(t *testing.T) {
-	// Each call costs 2000 millionths. That is a lot more than it reserves, so the limits are easy to count.
+	// Each stored call costs 2000 millionths. A new one reserves less than that, so the limits are easy to count.
 	fill := func(s *server, n int, item int64, approver bool, when string) {
 		s.exec(fmt.Sprintf(`INSERT INTO analyses (work_item_id, settings, model, prompt_version, input_hash, by_approver, state, output, reserved, cost, created_at)
 			SELECT %d, 's', 'm', 'test-1', '%s' || g, %v, 'done', 'x', 2000, 2000, %s FROM generate_series(1, %d) g`, item, when[:3]+fmt.Sprint(item), approver, when, n))
