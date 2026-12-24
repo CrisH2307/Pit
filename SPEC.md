@@ -141,7 +141,7 @@ When an issue is created, edited, approved or opened again, or when its clauses 
 1. One AI call compares all new clauses with up to 50 old ones, newest first. More calls follow until all are done or the budget stops. The comment lists clauses that were left out as "not compared". Pit continues later and at each start. When the inverted index from section 6.2 exists, it decides which clauses go first.
 2. For each clash, the analyzer must name both clauses, quote both word for word, and give one reason. Pit drops a clash that is not true to the clauses, keeps the others, and says in the comment that the answer was not complete. One call gives at most 10 clashes.
 3. Save a `warning` and show it in the issue comment. Nothing is blocked yet. Once the new clause is approved, the other issue shows the warning too.
-4. Every PR linked to that issue shows the open warning from the moment it is opened.
+4. Every PR linked to one of the two issues shows the open warning once both clauses are approved or active. Before that, a draft of a stranger could fill other PRs with warnings.
 5. `/pit queue` is refused while a warning is open, or while the comparison for the current revision is missing or `not_run`. An approver can acknowledge a `not_run`. The landing transaction checks again (section 3.3).
 
 ```
@@ -149,7 +149,7 @@ OPEN --> RESOLVED    one of the two clauses is retired, replaced or gone
      --> DISMISSED   a maintainer used /pit dismiss <warning-id> <reason>
 ```
 
-A warning belongs to the exact words of two clauses, so its number always means the same two sentences. The AI can answer differently each time, so a warning never closes because the AI does not repeat it. After an edit, the comment still names it until the AI finds the clash in the new words, which gives a new number, or until an approver accepts the new text. A dismissed warning stays dismissed while both clauses have the same words. While an issue is closed and its clauses are not active, its warnings do not count.
+A warning belongs to the exact words of two clauses, so its number always means the same two sentences. The AI can answer differently each time, so a warning never closes because the AI does not repeat it. After an edit, the comment still names it until the AI finds the clash in the new words, which gives a new number, or until an approver accepts the new text. A dismissed warning stays dismissed while both clauses have the same words. The reason and the approver are stored. While an issue is closed and its clauses are not active, its warnings do not count.
 
 An issue gets at most 20 comparison calls per day, and at most 3 if its author is not an approver and nobody has approved its current text. Otherwise a stranger could use up the budget.
 
