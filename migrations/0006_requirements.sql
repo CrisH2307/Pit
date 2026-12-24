@@ -1,5 +1,6 @@
 ALTER TABLE snapshots
-    ADD COLUMN author text NOT NULL DEFAULT ''; -- empty when it is not known, or when the account was deleted
+    ADD COLUMN author text NOT NULL DEFAULT '', -- empty when it is not known
+    ADD COLUMN html   text NOT NULL DEFAULT ''; -- the body as GitHub shows it. Empty until Pit reads the item alone
 
 ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check;
 ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK (kind IN ('refresh', 'comment', 'check', 'command', 'draft'));
