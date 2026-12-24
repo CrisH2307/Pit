@@ -194,7 +194,6 @@ func TestAC11_NoDraftHasAReason(t *testing.T) {
 		calls  int
 	}{
 		"broken":      {"<broken>", ai.Answer{}, "cannot read the HTML", 0},
-		"hidden":      {"<!-- only this -->", ai.Answer{}, "nobody can see the text", 0},
 		"failed":      {"text", ai.Answer{Reason: "the AI did not answer in time"}, "the AI did not answer in time", 1},
 		"no clause":   {"thanks", ai.Answer{Output: `{"clauses": [], "questions": ["what?"], "present": []}`}, "found no requirement", 1},
 		"long text":   {strings.Repeat("x", domain.MaxTextLength), ai.Answer{}, "longer than 20000", 0},

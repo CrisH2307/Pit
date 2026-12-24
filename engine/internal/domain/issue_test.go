@@ -112,6 +112,12 @@ func TestFootnotesPicturesAndDiagramsFromGitHub(t *testing.T) {
 	if TextHash("T", html) != TextHash("T", again) {
 		t.Fatal("the same text has two hashes")
 	}
+	if TextHash("T", html) == TextHash("T", strings.Replace(html, "https://example.com/c.png", "https://example.com/x.png", 1)) {
+		t.Fatal("another picture for a dark screen is the same text")
+	}
+	if text := IssueText("T", html); strings.Contains(text, "Loading") || strings.Contains(text, "Footnotes") {
+		t.Fatalf("this is only for screen readers: %s", text)
+	}
 	const private = `<p><a href="https://private-user-images.githubusercontent.com/1.png?jwt=KEY"><img src="https://private-user-images.githubusercontent.com/1.png?jwt=KEY"></a></p>`
 	if TextHash("T", private) != TextHash("T", strings.ReplaceAll(private, "KEY", "new")) {
 		t.Fatal("a new key for a private picture is a new text")
@@ -124,11 +130,15 @@ func TestFootnotesPicturesAndDiagramsFromGitHub(t *testing.T) {
 
 func TestMoreTextBelowTheHeading(t *testing.T) {
 	for html, want := range map[string]bool{
-		"<p>a</p><h2>Requirements</h2><ul><li>one</li></ul><h2>Notes</h2><p>b</p>":               false,
-		"<h2>Requirements</h2><p>Never do this:</p><ul><li>one</li></ul>":                        true,
-		"<h2>Requirements</h2><ul><li>one</li></ul><p>and</p>":                                   true,
-		"<h2>Requirements</h2><h3>Part</h3><ul><li>one</li></ul>":                                false,
-		"<h2>Requirements</h2><ul><li>one</li></ul><h3>Part</h3><p>and</p><ul><li>two</li></ul>": true,
+		"<p>a</p><h2>Requirements</h2><ul><li>one</li></ul><h2>Notes</h2><p>b</p>":                                   false,
+		"<h2>Requirements</h2><p>Never do this:</p><ul><li>one</li></ul>":                                            true,
+		"<h2>Requirements</h2><ul><li>one</li></ul><p>and</p>":                                                       true,
+		"<h2>Requirements</h2><h3>Part</h3><ul><li>one</li></ul>":                                                    false,
+		"<h2>Requirements</h2><ul><li>one</li></ul><h3>Part</h3><p>and</p><ul><li>two</li></ul>":                     true,
+		"<h2>Requirements</h2><ul><li>one</li></ul><hr>":                                                             false,
+		`<h2>Requirements</h2><ul><li>one<sup><a data-footnote-ref="" href="#1">1</a></sup></li></ul><h2>Notes</h2>`: true,
+		`<h2>Requirements</h2><ul><li>one</li></ul><section data-footnotes=""><ol><li>a note</li></ol></section>`:    false,
+		`<h2>Requirements</h2><ul><li>one<p>b<a data-footnote-ref="" href="#1">1</a></p></li></ul>`:                  true,
 	} {
 		if _, got := OwnClauses(html); got != want {
 			t.Errorf("%s: got %v", html, got)
@@ -146,6 +156,7 @@ func TestTextHash(t *testing.T) {
 		"list":    `<ul><li>one</li><li>two <img src="a.png"> <a href="x">y</a></li></ul>`,
 		"picture": strings.Replace(base, "a.png", "b.png", 1),
 		"link":    strings.Replace(base, `href="x"`, `href="z"`, 1),
+		"video":   base + `<video src="a"></video>`,
 		"word":    strings.Replace(base, "one", "on", 1),
 		"broken":  base + "<p",
 	} {

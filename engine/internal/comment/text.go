@@ -71,7 +71,7 @@ func issue(v View) string {
 	}
 	note := ""
 	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {
-		note = "\n\nThere is other text below the heading `Requirements`. Only the list counts, so check if a clause needs that text."
+		note = "\n\nThere is other text below the heading `Requirements` or in a footnote. Only the list counts, so check if a clause needs that text."
 	}
 	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s", v.Number, block(v.Number, r), note, confidence(r))
 }

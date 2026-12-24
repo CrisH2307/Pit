@@ -56,8 +56,6 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		own, _ := domain.OwnClauses(snap.HTML)
 		if domain.ReadHTML(snap.HTML) != nil {
 			r.Reason = "Pit cannot read the HTML that GitHub made out of the text"
-		} else if snap.HTML == "" && snap.Body != "" {
-			r.Reason = "nobody can see the text on GitHub, for example because it is an HTML comment"
 		} else if len(own) > 0 {
 			r.Clauses, r.Reason = own, tooBig(own)
 		} else if utf8.RuneCountInString(text) > domain.MaxTextLength {

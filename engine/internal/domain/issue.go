@@ -74,13 +74,16 @@ func Hash(text string) string {
 
 // OwnClauses returns the list below a heading "Requirements". With it, people write the clauses themselves. The list
 // ends at the next text that is not part of it. A smaller heading can start another part of the list. More reports if
-// there is other text below the heading.
+// there is other text below the heading or in a footnote.
 func OwnClauses(html string) (clauses []string, more bool) {
 	level := 0     // of the heading "Requirements". 0: outside
 	last := 0      // the list item of the newest clause
 	ended := false // The list of this heading is complete.
 	found, _ := lines(html)
 	for _, l := range found {
+		if l.foot {
+			break // Footnotes are always at the end.
+		}
 		switch {
 		case l.level > 0 && l.item == 0 && !l.quote:
 			if strings.EqualFold(strings.TrimRight(l.text, ": "), "requirements") {
@@ -91,11 +94,11 @@ func OwnClauses(html string) (clauses []string, more bool) {
 			last, ended = 0, false
 		case level == 0:
 		case l.item == 0 || ended:
-			more = true
+			more = more || l.text != "---"
 			ended = last != 0
 		case l.item != last:
 			clauses = append(clauses, l.text)
-			last = l.item
+			last, more = l.item, more || l.note
 		default:
 			// A list inside a list item says something about it, so it stays with it.
 			mark := " "
@@ -103,6 +106,7 @@ func OwnClauses(html string) (clauses []string, more bool) {
 				mark = " - "
 			}
 			clauses[len(clauses)-1] += mark + l.text
+			more = more || l.note
 		}
 	}
 	return clauses, more
