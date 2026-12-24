@@ -323,7 +323,7 @@ Constraints: unique delivery ID, one open `land_intent` per repository, one acti
 
 ## 8. Bot behaviour
 
-One comment per issue or PR, edited in place and found by a hidden marker. When inputs change it first shows "Rechecking". Older comment revisions can never replace newer ones.
+One comment per issue or PR, edited in place and found by a hidden marker. When inputs change it first shows "Rechecking". A comment never keeps an older revision: GitHub has no "write only if unchanged", so a slow request can put an old text or a second comment there for a short time. Pit looks again about 90 seconds after each write and repairs both. Pit does not start a comment on something that is already closed.
 
 ```
 Pit: HOLD   (head a1b2c3, requirement #12 rev 3)
