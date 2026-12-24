@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -213,6 +214,10 @@ func TestAC11_NoAnswerHasAReason(t *testing.T) {
 		"cut answer":     {reply("m-2026", `{"ok":true}`, "length", 1, 1), "not complete", busyWait, false},
 		"empty answer":   {reply("m-2026", "", "stop", 1, 1), "empty", busyWait, false},
 		"wrong form":     {reply("m-2026", "Sure!", "stop", 1, 1), "right form", busyWait, false},
+		"text too long":  {status(413), "status 413", outageWait, false},
+		"bad request":    {status(400), "status 400", outageWait, false},
+		"server is off":  {status(503), "busy", busyWait, true},
+		"overloaded":     {status(529), "busy", busyWait, true},
 		"server error":   {status(500), "status 500", outageWait, false},
 		"wrong key":      {status(401), "status 401", settingsWait, true},
 		"redirect":       {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/other", 307) }, "status 307", settingsWait, true},
@@ -221,6 +226,10 @@ func TestAC11_NoAnswerHasAReason(t *testing.T) {
 			w.Header().Set("Retry-After", "300")
 			w.WriteHeader(429)
 		}, "busy", 5 * time.Minute, true},
+		"busy for a day": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "86400")
+			w.WriteHeader(503)
+		}, "busy", time.Hour, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := start(t, 5)
@@ -277,10 +286,76 @@ func TestUnknownCostIsTheHighest(t *testing.T) {
 	}
 }
 
+func TestCosts(t *testing.T) {
+	low, high := 0.15, 1e300
+	m := policy.Model{InputPrice: &low, OutputPrice: &low}
+	if got := cost(m, 1, 1); got != 1 { // 0.3 millionths
+		t.Errorf("a small cost is %d, want it rounded up", got)
+	}
+	m.OutputPrice = &high
+	if got := cost(m, 1, math.MaxInt); got != 1e12 {
+		t.Errorf("a huge cost is %d", got)
+	}
+	s := start(t, 5)
+	s.on(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"model":"m-2026","choices":[{"message":{"content":"{}"},"finish_reason":"stop"}],
+			"usage":{"prompt_tokens":100,"completion_tokens":50,"total_tokens":950}}`)
+	})
+	s.ask(question(1, "hello"))
+	if s.used() != 950 {
+		t.Errorf("used = %d, want also the hidden tokens", s.used())
+	}
+}
+
+// The owner corrects the names in the policy file after both calls were used up.
+func TestNewSettingsAreANewQuestion(t *testing.T) {
+	s := start(t, 5)
+	s.on(reply("m-2027", `{"ok":true}`, "stop", 1, 1))
+	for range 3 {
+		s.ask(question(1, "hello"))
+	}
+	s.rules.Models[0].Answers = []string{"m-2027"}
+	if a := s.ask(question(1, "hello")); a.Output == "" {
+		t.Fatalf("after the correction: %+v", a)
+	}
+	// And an answer of a name that was removed does not count any more.
+	s.rules.Models[0].Answers = []string{"m-2028"}
+	if a := s.ask(question(1, "hello")); a.Output != "" {
+		t.Fatalf("after the name was removed: %+v", a)
+	}
+}
+
+func TestSameTextIsStillRunning(t *testing.T) {
+	s := start(t, 5)
+	s.on(reply("m-2026", "Sure!", "stop", 1, 1))
+	s.ask(question(1, "hello"))
+	s.ask(question(2, "hello"))
+	s.exec(`UPDATE analyses SET state = 'running', reason = ''`)
+	if a := s.ask(question(3, "hello")); !strings.Contains(a.Reason, "still running") || a.Again == 0 {
+		t.Fatalf("answer = %+v", a)
+	}
+}
+
+func TestKeyWithALineBreak(t *testing.T) {
+	s := start(t, 5)
+	s.Client = New(s.rules, word+"\n", s.Store, s.Log)
+	if a := s.ask(question(1, "hello")); a.Output == "" {
+		t.Fatalf("answer = %+v", a)
+	}
+}
+
 // Ten calls at the same time, with money left for one.
 func TestTwoCallsCannotUseTheSameMoney(t *testing.T) {
 	s := start(t, 0.02) // The limit for a day is 2000 millionths. One call reserves between 1000 and 2000.
 	s.on(reply("m-2026", `{"ok":true}`, "stop", 0, 0))
+	// Hold the lock until several calls wait for it. Without the lock, they would all see the same money.
+	hold, err := s.sql.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(t.Context(), `SELECT pg_advisory_xact_lock(7481002)`); err != nil {
+		t.Fatal(err)
+	}
 	var group sync.WaitGroup
 	var good atomic.Int32
 	for i := range int64(10) {
@@ -295,6 +370,16 @@ func TestTwoCallsCannotUseTheSameMoney(t *testing.T) {
 			}
 		})
 	}
+	for waiting, tries := 0, 0; waiting < 3; tries++ {
+		if err := s.sql.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks
+			WHERE locktype = 'advisory' AND objid = 7481002 AND NOT granted`).Scan(&waiting); err != nil || tries > 500 {
+			t.Fatalf("%d calls wait for the lock, %v", waiting, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := hold.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	group.Wait()
 	if good.Load() != 1 || s.calls.Load() != 1 {
 		t.Fatalf("%d answers and %d calls, want 1", good.Load(), s.calls.Load())
@@ -304,8 +389,8 @@ func TestTwoCallsCannotUseTheSameMoney(t *testing.T) {
 func TestLimits(t *testing.T) {
 	// Each call costs 2000 millionths. That is a lot more than it reserves, so the limits are easy to count.
 	fill := func(s *server, n int, item int64, approver bool, when string) {
-		s.exec(fmt.Sprintf(`INSERT INTO analyses (work_item_id, model, prompt_version, input_hash, by_approver, state, output, reserved, cost, created_at)
-			SELECT %d, 'm', 'test-1', '%s' || g, %v, 'done', 'x', 2000, 2000, %s FROM generate_series(1, %d) g`, item, when[:3]+fmt.Sprint(item), approver, when, n))
+		s.exec(fmt.Sprintf(`INSERT INTO analyses (work_item_id, settings, model, prompt_version, input_hash, by_approver, state, output, reserved, cost, created_at)
+			SELECT %d, 's', 'm', 'test-1', '%s' || g, %v, 'done', 'x', 2000, 2000, %s FROM generate_series(1, %d) g`, item, when[:3]+fmt.Sprint(item), approver, when, n))
 	}
 	const today, earlier = `now()`, `date_trunc('day', now(), 'UTC') - interval '1 second'`
 	for name, tc := range map[string]struct {
@@ -322,8 +407,16 @@ func TestLimits(t *testing.T) {
 		"approvers do not fill it":    {0.1, func(s *server) { fill(s, 2, 2, true, today) }, false, ""},
 		"many texts of one issue":     {5, func(s *server) { fill(s, 5, 1, true, today) }, true, "too often"},
 		"many texts of another issue": {5, func(s *server) { fill(s, 5, 2, true, today) }, true, ""},
-		"no budget":                   {0, func(*server) {}, true, "can cost more"},
-		"more than half of a day":     {0.02, func(*server) {}, false, "can cost more"},
+		"unknown costs of others count": {0.1, func(s *server) {
+			fill(s, 2, 2, false, today)
+			s.exec(`UPDATE analyses SET cost = NULL`)
+		}, false, "not approvers"},
+		"refused texts do not count": {5, func(s *server) {
+			fill(s, 5, 1, true, today)
+			s.exec(`UPDATE analyses SET state = 'refused', output = '', reason = 'x', cost = 0`)
+		}, true, ""},
+		"no budget":               {0, func(*server) {}, true, "can cost more"},
+		"more than half of a day": {0.02, func(*server) {}, false, "can cost more"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := start(t, tc.budget)
@@ -344,8 +437,8 @@ func TestLimits(t *testing.T) {
 // The second call for the fifth text of a day is not a sixth text.
 func TestSecondCallIsNotANewText(t *testing.T) {
 	s := start(t, 5)
-	s.exec(`INSERT INTO analyses (work_item_id, model, prompt_version, input_hash, by_approver, state, output, reserved)
-		SELECT 1, 'm', 'test-1', 'text ' || g, true, 'done', 'x', 0 FROM generate_series(1, 4) g`)
+	s.exec(`INSERT INTO analyses (work_item_id, settings, model, prompt_version, input_hash, by_approver, state, output, reserved)
+		SELECT 1, 's', 'm', 'test-1', 'text ' || g, true, 'done', 'x', 0 FROM generate_series(1, 4) g`)
 	s.on(reply("m-2026", "Sure!", "stop", 1, 1))
 	s.ask(question(1, "hello"))
 	s.on(reply("m-2026", `{"ok":true}`, "stop", 1, 1))
@@ -356,8 +449,8 @@ func TestSecondCallIsNotANewText(t *testing.T) {
 
 func TestMonthlyBudget(t *testing.T) {
 	s := start(t, 0.1)
-	s.exec(`INSERT INTO analyses (work_item_id, model, prompt_version, input_hash, by_approver, state, output, reserved, created_at)
-		VALUES (2, 'm', 'x', 'x', true, 'done', 'x', 99999, date_trunc('month', now(), 'UTC'))`)
+	s.exec(`INSERT INTO analyses (work_item_id, settings, model, prompt_version, input_hash, by_approver, state, output, reserved, created_at)
+		VALUES (2, 's', 'm', 'x', 'x', true, 'done', 'x', 99999, date_trunc('month', now(), 'UTC'))`)
 	if a := s.ask(question(1, "hello")); !strings.Contains(a.Reason, "used up") || a.Again == 0 {
 		t.Fatalf("answer = %+v", a)
 	}
@@ -385,7 +478,7 @@ func TestCrashDuringACall(t *testing.T) {
 	s.exec(`UPDATE analyses SET state = 'running', reason = ''`)
 	s.on(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 	s.ask(question(1, "hello"))
-	s.exec(`UPDATE analyses SET state = 'running', reason = ''`)
+	s.exec(`UPDATE analyses SET state = 'running', reason = '', created_at = now() - interval '3 minutes'`)
 	if a := s.ask(question(1, "hello")); !strings.Contains(a.Reason, "stopped") || s.calls.Load() != 2 {
 		t.Fatalf("answer = %+v after %d calls", a, s.calls.Load())
 	}

@@ -8,16 +8,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CrisH2307/Pit/engine/internal/policy"
@@ -46,7 +46,7 @@ type Client struct {
 
 // New needs a policy that was loaded with policy.Load. The key may be empty for a server that needs none.
 func New(rules policy.AI, key string, db *store.Store, log *slog.Logger) *Client {
-	return &Client{Store: db, Log: log, Time: callTime, rules: rules, key: key, http: &http.Client{
+	return &Client{Store: db, Log: log, Time: callTime, rules: rules, key: strings.TrimSpace(key), http: &http.Client{
 		// A redirect could send the key and the text to another server.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -87,21 +87,21 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	sum := sha256.Sum256([]byte(q.Input))
+	// Not the prices, because they do not change an answer.
+	settings := fmt.Sprintf("%q %q %q %d", c.rules.Address, model.Name, model.Answers, model.MaxOutputTokens)
 	r, err := c.Store.ReserveCall(ctx, store.Call{
-		Model: model.Name, PromptVersion: q.PromptVersion, InputHash: hex.EncodeToString(sum[:]),
+		Settings: hash(settings), PromptVersion: q.PromptVersion, InputHash: hash(q.Input), Model: model.Name,
 		WorkItemID: q.WorkItemID, ByApprover: q.ByApprover,
 		// A token is at least one byte, so the length of the request is more than its number of tokens.
 		Cost: cost(model, len(body), model.MaxOutputTokens),
-	}, int64(*c.rules.MonthlyBudget*1e6))
+	}, millionths(*c.rules.MonthlyBudget*1e6))
 	if err != nil || r.ID == 0 {
 		return Answer{r.Output, r.Reason, r.Again}, err
 	}
 
 	result, again := c.call(ctx, model, body)
 	if result.Reason == "" {
-		if err := q.Check(result.Output); err != nil {
-			c.Log.Info("the AI answer has the wrong form", "call", r.ID, "error", err)
+		if q.Check(result.Output) != nil {
 			result.Output, result.Reason, again = "", "the AI answer did not have the right form", busyWait
 		}
 	}
@@ -120,15 +120,25 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 	return Answer{result.Output, result.Reason, again}, nil
 }
 
+func hash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
 // cost returns the price in millionths of a US dollar. A price per million tokens is the same number per token.
 func cost(m policy.Model, input, output int) int64 {
-	return int64(math.Ceil(float64(input)**m.InputPrice + float64(output)**m.OutputPrice))
+	return millionths(math.Ceil(float64(input)**m.InputPrice + float64(output)**m.OutputPrice))
 }
+
+// millionths limits a number to one million dollars, so that sums of it always fit.
+func millionths(n float64) int64 { return int64(min(n, 1e12)) }
 
 // call sends one request.
 func (c *Client) call(ctx context.Context, model policy.Model, body []byte) (r store.CallResult, again time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, c.Time)
 	defer cancel()
+	var sent atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
 	url := strings.TrimSuffix(c.rules.Address, "/") + "/chat/completions"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
@@ -140,7 +150,7 @@ func (c *Client) call(ctx context.Context, model policy.Model, body []byte) (r s
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		if op := (*net.OpError)(nil); errors.As(err, &op) && op.Op == "dial" {
+		if !sent.Load() {
 			return store.CallResult{Reason: "Pit cannot reach the AI server", Refused: true}, outageWait
 		}
 		return store.CallResult{Reason: "the AI server did not answer"}, outageWait
@@ -150,16 +160,19 @@ func (c *Client) call(ctx context.Context, model policy.Model, body []byte) (r s
 	if err != nil {
 		return store.CallResult{Reason: "the AI server did not answer"}, outageWait
 	}
-	switch code := res.StatusCode; {
-	case code == http.StatusTooManyRequests:
+	switch code := res.StatusCode; code {
+	case http.StatusOK:
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, 529: // Some providers use 529 for "too much to do".
 		if seconds, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && seconds > 0 {
 			again = min(time.Duration(seconds)*time.Second, settingsWait)
 		}
 		return store.CallResult{Reason: "the AI server is busy", Refused: true}, max(again, busyWait)
-	case code >= 500:
-		return store.CallResult{Reason: fmt.Sprintf("the AI server has a problem (status %d)", code)}, outageWait
-	case code != http.StatusOK:
+	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound,
+		http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		// The key, the account or the address is wrong. This has nothing to do with the text.
 		return store.CallResult{Reason: fmt.Sprintf("the AI server refused the request (status %d)", code), Refused: true}, settingsWait
+	default:
+		return store.CallResult{Reason: fmt.Sprintf("the AI server sent an error (status %d)", code)}, outageWait
 	}
 
 	var answer struct {
@@ -171,6 +184,7 @@ func (c *Client) call(ctx context.Context, model policy.Model, body []byte) (r s
 		Usage struct {
 			PromptTokens     int `json:"prompt_tokens"`
 			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
 		}
 	}
 	if json.Unmarshal(data, &answer) != nil || len(answer.Choices) == 0 {
@@ -183,7 +197,8 @@ func (c *Client) call(ctx context.Context, model policy.Model, body []byte) (r s
 	}
 	allowed := slices.Contains(model.Answers, r.AnsweredBy)
 	if u := answer.Usage; allowed && u.PromptTokens > 0 && u.CompletionTokens > 0 {
-		price := cost(model, u.PromptTokens, u.CompletionTokens)
+		// Some servers show the tokens for thinking only in the total.
+		price := cost(model, u.PromptTokens, max(u.CompletionTokens, u.TotalTokens-u.PromptTokens))
 		r.Cost = &price
 	}
 	first := answer.Choices[0]
