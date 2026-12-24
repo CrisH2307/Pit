@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-// ErrNotFound means that GitHub does not show the thing. It can be deleted, moved, or not allowed for the App.
+// ErrNotFound means that GitHub does not show the thing. It can be deleted, moved, or hidden from the App.
 var ErrNotFound = errors.New("not found on GitHub")
 
 var errSignIn = errors.New("GitHub did not accept the App's sign-in")

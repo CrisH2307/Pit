@@ -75,7 +75,7 @@ These rules must never be broken.
 
 ### 3.1 Receiving events
 
-**Polling is the main input.** The engine compares GitHub with the database at startup and every 60 seconds, and requests a refresh job for each difference. The first scan of a repository only records what is there, so old issues do not get a wave of comments. This repairs lost events and works on a computer with no public address.
+**Polling is the main input.** The engine compares GitHub with the database at startup and every 60 seconds, and requests a refresh job for each difference. It reads all items at startup and once per hour, and only the changed ones in between. The first scan of a repository only records what is there, so old issues do not get a wave of comments. This repairs lost events and works on a computer with no public address.
 
 **Webhooks are optional** and only make Pit react faster. When they are on:
 
@@ -301,9 +301,9 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | Table | Key contents |
 |---|---|
 | `deliveries` | delivery ID (unique), event, item number, time. The payload is not kept, because it is only a hint |
-| `repos` | target branch, its SHA, mode, queue status, policy version |
+| `repos` | name, time of the last poll. Later: target branch, its SHA, mode, queue status, policy version |
 | `work_items` | PR or issue number |
-| `snapshots` | item, number, state, title, body, head SHA. Later: base SHA |
+| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, head SHA, time. Later: base SHA |
 | `requirements`, `clauses` | issue, revision hash, text, entities, approver, status, superseded clause |
 | `checks` | clause, version, steps, assertions, source |
 | `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
