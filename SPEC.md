@@ -456,7 +456,7 @@ Worked example: 1,000 PRs per day with 5 test minutes each.
 
 - Events: about 1 every 86 seconds. Not a problem.
 - Tests: 5,000 minutes per day, so about 4 busy runners. **This is the bottleneck.** Batching, caching and early blocking all reduce it.
-- GitHub writes: general limit of 80 content-creating requests per minute and 500 per hour, so one edited comment is better than many new ones.
+- GitHub writes: general limit of 80 content-creating requests per minute and 500 per hour, so one edited comment is better than many new ones. Pit itself stops at 400 per hour and waits at least 1 second between two writes.
 
 | Tool | MVP | Add it when |
 |---|---|---|
