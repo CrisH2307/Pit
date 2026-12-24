@@ -109,13 +109,13 @@ func (p *pit) work() (n int) {
 func (p *pit) saved() []domain.Item {
 	p.Helper()
 	rows, err := p.sql.Query(p.Context(), `
-		SELECT DISTINCT ON (w.number) w.number, is_pr, state, title, body, head_sha, base_branch
+		SELECT DISTINCT ON (w.number) w.number, is_pr, state, title, body, author, head_sha, base_branch
 		FROM work_items w JOIN snapshots s ON s.work_item_id = w.id ORDER BY w.number, seq DESC`)
 	if err != nil {
 		p.Fatal(err)
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (it domain.Item, err error) {
-		err = row.Scan(&it.Number, &it.IsPR, &it.State, &it.Title, &it.Body, &it.HeadSHA, &it.BaseBranch)
+		err = row.Scan(&it.Number, &it.IsPR, &it.State, &it.Title, &it.Body, &it.Author, &it.HeadSHA, &it.BaseBranch)
 		return it, err
 	})
 	if err != nil {
