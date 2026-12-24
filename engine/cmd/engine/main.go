@@ -1,10 +1,12 @@
 // Command engine is the Pit service. For now it copies the issues and pull requests of one repository into its
-// database and keeps one comment on each new or changed one.
+// database, reads clauses out of the issues, and keeps one comment on each new or changed item.
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,8 +17,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/CrisH2307/Pit/engine/internal/ai"
 	"github.com/CrisH2307/Pit/engine/internal/command"
 	"github.com/CrisH2307/Pit/engine/internal/comment"
+	"github.com/CrisH2307/Pit/engine/internal/draft"
 	"github.com/CrisH2307/Pit/engine/internal/github"
 	"github.com/CrisH2307/Pit/engine/internal/intake"
 	"github.com/CrisH2307/Pit/engine/internal/jobs"
@@ -57,6 +61,10 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	if err != nil {
 		return fmt.Errorf("PIT_POLICY_FILE: %w", err)
 	}
+	aiKey, err := readAIKey(getenv("PIT_AI_KEY_FILE"))
+	if err != nil {
+		return fmt.Errorf("PIT_AI_KEY_FILE: %w", err)
+	}
 	api := cmp.Or(getenv("PIT_GITHUB_API"), "https://api.github.com")
 	gh, err := github.New(api, getenv("PIT_APP_ID"), key, getenv("PIT_REPO"))
 	if err != nil {
@@ -70,6 +78,15 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 		return err
 	}
 	defer db.Close()
+	if err := db.DraftAgain(ctx); ctx.Err() != nil {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("ask for new drafts: %w", err)
+	}
+	var model draft.AI // stays nil without an AI
+	if rules.AI != nil {
+		model = ai.New(*rules.AI, aiKey, gh.IsPrivate, db, log)
+	}
 
 	// If one part cannot go on, the others stop too.
 	asked := ctx // ends when somebody stops Pit
@@ -92,6 +109,12 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 		},
 	}
 	parts.Go(func() { runner.Run(ctx) })
+	// Drafts have their own runner, because the comments must not wait for a slow AI.
+	drafts := &jobs.Runner{
+		Store: db, Log: log, Idle: time.Second,
+		Handlers: map[store.Kind]jobs.Handler{store.Draft: draft.Run(db, model, rules.IsApprover)},
+	}
+	parts.Go(func() { drafts.Run(ctx) })
 	if secret := getenv("PIT_WEBHOOK_SECRET"); secret != "" {
 		hook := &intake.Webhook{Store: db, Repo: gh.Repo(), Secret: secret, Log: log}
 		parts.Go(func() {
@@ -108,6 +131,18 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	}
 	log.Info("engine stopped")
 	return nil
+}
+
+// readAIKey returns an empty key if no file is set, because some servers need none.
+func readAIKey(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	key, err := os.ReadFile(path)
+	if err == nil && len(bytes.TrimSpace(key)) == 0 {
+		err = errors.New("the file is empty")
+	}
+	return string(key), err
 }
 
 // serve receives webhooks until the context ends.

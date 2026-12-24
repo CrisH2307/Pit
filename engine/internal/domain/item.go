@@ -18,6 +18,8 @@ type Item struct {
 	State  State
 	Title  string
 	Body   string
+	HTML   string // the text as GitHub shows it. Only a read of one item has it, not a list.
+	Author string // Empty when it is not known.
 	Head
 }
 
@@ -27,8 +29,8 @@ type Head struct {
 	BaseBranch string // the branch that it wants to change. Empty when it is not known.
 }
 
-// Same reports whether two views of an item have the same content. An unknown head SHA
-// or base branch is not a difference.
+// Same reports whether two views of an item have the same content. Something that one of them does not know is not a
+// difference, and neither is a new name of the author.
 func (a Item) Same(b Item) bool {
 	if a.HeadSHA == "" || b.HeadSHA == "" {
 		a.HeadSHA, b.HeadSHA = "", ""
@@ -36,5 +38,7 @@ func (a Item) Same(b Item) bool {
 	if a.BaseBranch == "" || b.BaseBranch == "" {
 		a.BaseBranch, b.BaseBranch = "", ""
 	}
+	a.Author, b.Author = "", ""
+	a.HTML, b.HTML = "", "" // It comes from the body.
 	return a == b
 }

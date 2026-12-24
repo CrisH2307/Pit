@@ -172,7 +172,8 @@ func merge(items, more []domain.Item) []domain.Item {
 	return items
 }
 
-// Refresh reads the current content of an item and saves it. If it changed, the comment must change too.
+// Refresh reads the current content of an item and saves it. If it changed, the comment must change too. A new
+// text of an issue also needs a new draft.
 func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
 		number, err := db.Number(ctx, j.WorkItemID)
@@ -185,8 +186,14 @@ func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 		}
 		return func(tx pgx.Tx) error {
 			changed, err := store.SaveItem(ctx, tx, j.WorkItemID, it)
-			if err != nil || !changed {
+			if err != nil || !changed.Any {
 				return err
+			}
+			if changed.Text {
+				// At once, even if the draft of the old text was waiting for a new budget.
+				if err := store.RequestLater(ctx, tx, j.WorkItemID, store.Draft, 0); err != nil {
+					return err
+				}
 			}
 			return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 		}, nil

@@ -137,6 +137,20 @@ func (c *Client) DefaultBranch(ctx context.Context) (string, error) {
 	return repo.DefaultBranch, nil
 }
 
+// IsPrivate reports if the repository is private now. An owner can change it at any time.
+func (c *Client) IsPrivate(ctx context.Context) (bool, error) {
+	var repo struct {
+		Private *bool `json:"private"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, c.path(""), nil, &repo); err != nil {
+		return false, err
+	}
+	if repo.Private == nil {
+		return false, errors.New("GitHub did not say if the repository is private")
+	}
+	return *repo.Private, nil
+}
+
 func (c *Client) path(format string, args ...any) string {
 	return "/repos/" + c.repo + fmt.Sprintf(format, args...)
 }
@@ -181,6 +195,9 @@ func (c *Client) send(ctx context.Context, auth, method, path string, in, out an
 	}
 	req.Header.Set("Authorization", "Bearer "+auth)
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if special, ok := out.(interface{ accept() string }); ok {
+		req.Header.Set("Accept", special.accept())
+	}
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "pit")
 	res, err := c.http.Do(req)

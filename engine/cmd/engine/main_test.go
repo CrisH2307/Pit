@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -150,21 +152,7 @@ func TestRunUsesThePolicyFileAndTheTargetBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sql.Close()
-	runUntil := func(done func() bool) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		defer cancel()
-		go func() {
-			for ctx.Err() == nil && !done() {
-				time.Sleep(50 * time.Millisecond)
-			}
-			cancel()
-		}()
-		if err := run(ctx, env(vars), &bytes.Buffer{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	runUntil(func() bool {
+	runUntil(t, vars, func() bool {
 		var target string
 		return sql.QueryRow(t.Context(), `SELECT target_branch FROM repos WHERE polled_at IS NOT NULL`).Scan(&target) == nil && target == "qa"
 	})
@@ -176,7 +164,7 @@ func TestRunUsesThePolicyFileAndTheTargetBranch(t *testing.T) {
 			return strings.Contains(c.Body, "Last command")
 		})
 	}
-	runUntil(func() bool {
+	runUntil(t, vars, func() bool {
 		var waiting int
 		err := sql.QueryRow(t.Context(), `SELECT count(*) FROM commands WHERE outcome IS NULL`).Scan(&waiting)
 		return err == nil && waiting == 0 && answered(forApprover)
@@ -187,6 +175,87 @@ func TestRunUsesThePolicyFileAndTheTargetBranch(t *testing.T) {
 	var target string
 	if err := sql.QueryRow(t.Context(), `SELECT target_branch FROM repos`).Scan(&target); err != nil || target != "qa" {
 		t.Fatalf("target branch = %q, %v", target, err)
+	}
+}
+
+// runUntil runs the engine until something is true. After 20 seconds it stops anyway.
+func runUntil(t *testing.T, vars map[string]string, done func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil && !done() {
+			time.Sleep(50 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if err := run(ctx, env(vars), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The whole engine with an AI server: first with a wrong key, then with the right one after a new start.
+func TestRunDraftsWithTheAI(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer visibletext" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"model": "m", "usage": {"prompt_tokens": 10, "completion_tokens": 10}, "choices": [{"finish_reason": "stop",
+			"message": {"content": "{\"clauses\": [\"It works.\"], \"questions\": [], \"present\": [\"outcome\"]}"}}]}`)
+	}))
+	defer provider.Close()
+	vars := settings(t)
+	fake := githubtest.New(t)
+	vars["PIT_GITHUB_API"], vars["PIT_AI_KEY_FILE"] = fake.URL, filepath.Join(t.TempDir(), "ai")
+	rules := fmt.Sprintf(`{"approvers": ["maintainer"], "ai": {"address": %q, "models": [
+		{"name": "m", "answers": ["m"], "input_price": 1, "output_price": 1, "max_output_tokens": 1000}]}}`, provider.URL)
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(vars[name], []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("PIT_POLICY_FILE", rules)
+	write("PIT_AI_KEY_FILE", " \n")
+	if err := run(t.Context(), env(vars), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "PIT_AI_KEY_FILE: the file is empty") {
+		t.Fatalf("run() = %v, want an error about the key file", err)
+	}
+
+	sql, err := pgxpool.New(t.Context(), vars["DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sql.Close()
+	write("PIT_AI_KEY_FILE", "wrong")
+	runUntil(t, vars, func() bool {
+		var n int
+		return sql.QueryRow(t.Context(), `SELECT 1 FROM repos WHERE polled_at IS NOT NULL`).Scan(&n) == nil
+	})
+	number := fake.Open("one", false)
+	shows := func(text string) func() bool {
+		return func() bool {
+			return slices.ContainsFunc(fake.Comments(number), func(c githubtest.Comment) bool { return strings.Contains(c.Body, text) })
+		}
+	}
+	runUntil(t, vars, shows("Not analysed"))
+	if !shows("Not analysed")() {
+		t.Fatalf("comments: %+v", fake.Comments(number))
+	}
+	write("PIT_AI_KEY_FILE", "visibletext\n")
+	fake.Private.Store(true)
+	runUntil(t, vars, shows("the repository is private"))
+	if !shows("the repository is private")() {
+		t.Fatalf("comments: %+v", fake.Comments(number))
+	}
+	fake.Private.Store(false)
+	runUntil(t, vars, shows("#1.1  It works."))
+	if !shows("#1.1  It works.")() || !shows("1 of 5 specified")() {
+		t.Fatalf("comments: %+v", fake.Comments(number))
+	}
+	var byApprover bool
+	if err := sql.QueryRow(t.Context(), `SELECT bool_or(by_approver) FROM analyses`).Scan(&byApprover); err != nil || byApprover {
+		t.Fatalf("the author of the issue counts as an approver: %v, %v", byApprover, err)
 	}
 }
 

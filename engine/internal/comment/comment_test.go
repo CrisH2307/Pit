@@ -14,6 +14,7 @@ import (
 
 	"github.com/CrisH2307/Pit/engine/internal/comment"
 	"github.com/CrisH2307/Pit/engine/internal/domain"
+	"github.com/CrisH2307/Pit/engine/internal/draft"
 	"github.com/CrisH2307/Pit/engine/internal/github"
 	"github.com/CrisH2307/Pit/engine/internal/github/githubtest"
 	"github.com/CrisH2307/Pit/engine/internal/intake"
@@ -28,6 +29,7 @@ type pit struct {
 	sql    *pgxpool.Pool
 	poller *intake.Poller
 	runner *jobs.Runner
+	drafts *jobs.Runner
 }
 
 // start runs Pit with an empty database on a GitHub server.
@@ -57,6 +59,9 @@ func start(t *testing.T, fake *githubtest.Server) *pit {
 			store.Comment: comment.Write(gh, db),
 			store.Check:   comment.Check,
 		}},
+		drafts: &jobs.Runner{Store: db, Log: log, Handlers: map[store.Kind]jobs.Handler{
+			store.Draft: draft.Run(db, nil, func(string) bool { return false }),
+		}},
 	}
 }
 
@@ -74,9 +79,12 @@ func (p *pit) poll() {
 	}
 }
 
-func (p *pit) once() bool {
+// once runs one job, but no draft.
+func (p *pit) once() bool { return p.run(p.runner) }
+
+func (p *pit) run(r *jobs.Runner) bool {
 	p.Helper()
-	worked, err := p.runner.Once(p.Context())
+	worked, err := r.Once(p.Context())
 	if err != nil {
 		p.Error(err)
 	}
@@ -90,7 +98,7 @@ func (p *pit) work(later bool) {
 		if later {
 			p.exec(`UPDATE jobs SET run_after = now() WHERE state = 'pending'`)
 		}
-		if !p.once() {
+		if !p.once() && !p.run(p.drafts) {
 			return
 		}
 	}
@@ -121,7 +129,11 @@ func (p *pit) mustHaveOne(number int) githubtest.Comment {
 	if err != nil {
 		p.Fatal(err)
 	}
-	if want := comment.Text(snap, ""); own[0].Body != want {
+	r, drafting, err := p.runner.Store.Requirement(p.Context(), id)
+	if err != nil {
+		p.Fatal(err)
+	}
+	if want := comment.Text(comment.View{Snapshot: snap, Drafting: drafting, Requirement: r}); own[0].Body != want {
 		p.Fatalf("the comment is not current\n got %q\nwant %q", own[0].Body, want)
 	}
 	return own[0]
@@ -309,7 +321,7 @@ func TestCommentDeletedDuringTheEdit(t *testing.T) {
 func TestNewCommentIsVisibleLate(t *testing.T) {
 	p := start(t, githubtest.New(t))
 	p.poll()
-	n := p.fake.Open("one", false)
+	n := p.fake.Open("one", true) // It has no draft that edits the comment again.
 	p.poll()
 	p.fake.Before(func(r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments") {

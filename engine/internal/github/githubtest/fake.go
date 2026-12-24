@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,9 @@ const Repo = "Owner/Repo"
 
 // DefaultBranch is the default branch of the fake.
 const DefaultBranch = "main"
+
+// Author is the person who opens everything in the fake.
+const Author = "author"
 
 // AppID is the App that the fake accepts.
 const AppID = "42"
@@ -64,7 +68,8 @@ type Comment struct {
 
 // Server holds the state. Its methods are safe for use by many goroutines.
 type Server struct {
-	URL string
+	URL     string
+	Private atomic.Bool // the repository is private
 
 	mu     sync.Mutex
 	now    time.Time
@@ -102,7 +107,7 @@ func (s *Server) Open(title string, isPR bool) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.next++
-	it := &item{Item: domain.Item{Number: s.next, IsPR: isPR, State: domain.Open, Title: title}}
+	it := &item{Item: domain.Item{Number: s.next, IsPR: isPR, State: domain.Open, Title: title, Author: Author}}
 	if isPR {
 		it.Head = domain.Head{HeadSHA: sha(), BaseBranch: DefaultBranch}
 	}
@@ -276,13 +281,17 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 		answer(w, 201, map[string]any{"token": token})
 	}))
 	mux.HandleFunc("GET "+repo, s.signedIn(func(w http.ResponseWriter, r *http.Request) {
-		answer(w, 200, map[string]any{"full_name": Repo, "default_branch": DefaultBranch})
+		answer(w, 200, map[string]any{"full_name": Repo, "default_branch": DefaultBranch, "private": s.Private.Load()})
 	}))
 	mux.HandleFunc("GET "+repo+"/issues", s.signedIn(s.listIssues))
 	mux.HandleFunc("GET "+repo+"/pulls", s.signedIn(s.listPulls))
 	mux.HandleFunc("GET "+repo+"/issues/{number}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		if it := s.find(r); it != nil {
-			answer(w, 200, issue(it))
+			m := issueMap(it)
+			if r.Header.Get("Accept") == "application/vnd.github.full+json" {
+				m["body_html"] = HTML(it.Body)
+			}
+			answer(w, 200, m)
 			return
 		}
 		answer(w, 410, map[string]any{"message": "This issue was deleted"})
@@ -500,8 +509,10 @@ func page[T any](w http.ResponseWriter, r *http.Request, base string, list []T, 
 	answer(w, 200, out)
 }
 
-func issue(it *item) any {
-	m := map[string]any{"number": it.Number, "title": it.Title, "body": it.Body, "state": "closed"}
+func issue(it *item) any { return issueMap(it) }
+
+func issueMap(it *item) map[string]any {
+	m := map[string]any{"number": it.Number, "title": it.Title, "body": it.Body, "state": "closed", "user": map[string]any{"login": it.Author}}
 	if it.Body == "" {
 		m["body"] = nil
 	}

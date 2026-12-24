@@ -17,15 +17,24 @@ type issue struct {
 	Number      int
 	State       string
 	Title, Body string
+	User        struct{ Login string }
 	PullRequest *struct {
 		MergedAt *time.Time `json:"merged_at"`
 	} `json:"pull_request"`
 }
 
+// fullIssue also has the text as GitHub shows it.
+type fullIssue struct {
+	issue
+	HTML string `json:"body_html"`
+}
+
+func (*fullIssue) accept() string { return "application/vnd.github.full+json" }
+
 func (i issue) item() domain.Item {
 	it := domain.Item{
 		Number: i.Number, IsPR: i.PullRequest != nil, State: domain.State(i.State),
-		Title: clean(i.Title), Body: clean(i.Body),
+		Title: clean(i.Title), Body: clean(i.Body), Author: i.User.Login,
 	}
 	if it.IsPR && i.PullRequest.MergedAt != nil {
 		it.State = domain.Merged
@@ -94,7 +103,7 @@ func (c *Client) Heads(ctx context.Context) (map[int]domain.Head, error) {
 
 // Item reads the current content of one issue or pull request.
 func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
-	var i issue
+	var i fullIssue
 	if _, err := c.do(ctx, http.MethodGet, c.path("/issues/%d", number), nil, &i); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			// The App may have lost its access. Then nothing is known about the item.
@@ -106,6 +115,7 @@ func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
 		return domain.Item{}, err
 	}
 	it := i.item()
+	it.HTML = clean(i.HTML)
 	if it.IsPR {
 		var p pull
 		if _, err := c.do(ctx, http.MethodGet, c.path("/pulls/%d", number), nil, &p); err != nil {

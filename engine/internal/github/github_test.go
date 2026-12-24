@@ -71,7 +71,7 @@ func TestItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := fake.Items()[1]
-	want.Body = "text" // Postgres cannot store the zero character.
+	want.Body, want.HTML = "text", "<p>text</p>\n" // Postgres cannot store the zero character.
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}

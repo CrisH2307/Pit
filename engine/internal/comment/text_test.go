@@ -1,0 +1,103 @@
+package comment
+
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/CrisH2307/Pit/engine/internal/domain"
+	"github.com/CrisH2307/Pit/engine/internal/store"
+)
+
+func view(r *store.Requirement) View {
+	v := View{Drafting: true, Requirement: r}
+	v.Item = domain.Item{Number: 12, State: domain.Open, Title: "Title"}
+	v.Seq = 3
+	if r != nil {
+		r.TextHash = domain.TextHash("Title", "")
+	}
+	return v
+}
+
+func TestDraftText(t *testing.T) {
+	got := Text(view(&store.Requirement{
+		ByAI: true, Clauses: []string{"One.", "Two."}, Questions: []string{"Why?"}, Present: []string{"actor", "limits"},
+	}))
+	want := "<!-- pit item=12 revision=3 -->\n**Pit: DRAFT** of requirement #12\n\n```\n#12.1  One.\n#12.2  Two.\n\nQuestion: Why?\n```\n\n" +
+		"Confidence: 2 of 5 specified (missing: trigger, outcome, example)\n\nRevision 3, open"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestStateOfTheText(t *testing.T) {
+	old := view(&store.Requirement{Clauses: []string{"One."}})
+	old.Title = "New title"
+	unread := view(nil)
+	unread.Drafting = false
+	closed := view(&store.Requirement{Reason: "the AI is busy", Again: true})
+	closed.State = domain.Closed
+	for name, tc := range map[string]struct {
+		view View
+		want string
+	}{
+		"first":     {view(nil), "Rechecking"},
+		"edited":    {old, "Rechecking"},
+		"old issue": {unread, "has not read this issue"},
+		"waits":     {view(&store.Requirement{Reason: "the budget is used up", Again: true}), "Not analysed**, because the budget is used up. Pit tries again later"},
+		"closed":    {closed, "tries again when the issue is open again"},
+		"stopped":   {view(&store.Requirement{Reason: "no AI is set up"}), "Not analysed**, because no AI is set up. Pit reads the issue again after the next edit"},
+	} {
+		got := Text(tc.view)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, "One.") || strings.Contains(got, "Confidence") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func TestOtherTextBelowTheHeading(t *testing.T) {
+	v := view(&store.Requirement{Clauses: []string{"One."}})
+	v.HTML = "<h2>Requirements</h2><p>Never:</p><ul><li>One.</li></ul>"
+	v.Requirement.TextHash = domain.TextHash(v.Title, v.HTML)
+	if got := Text(v); !strings.Contains(got, "There is other text below the heading") {
+		t.Fatal(got)
+	}
+	v.Requirement.ByAI = true
+	if got := Text(v); strings.Contains(got, "There is other text") {
+		t.Fatal(got)
+	}
+}
+
+func TestAC15_ConfidenceHasReasons(t *testing.T) {
+	for want, r := range map[string]*store.Requirement{
+		"Confidence: 5 of 5 specified (actor, trigger, outcome, limits, example)":          {ByAI: true, Present: domain.Fields},
+		"Confidence: 4 of 5 specified (missing: limits)":                                   {ByAI: true, Present: []string{"example", "outcome", "trigger", "actor"}},
+		"Confidence: 0 of 5 specified (missing: actor, trigger, outcome, limits, example)": {ByAI: true},
+		"Confidence: Unknown, because a person wrote these clauses.":                       {},
+	} {
+		if got := confidence(r); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+// Whatever the text says, it stays inside the code block and never starts a line like a clause.
+func TestTextStaysInTheBlock(t *testing.T) {
+	long := strings.Repeat("word ", 50) + "#12.9 @someone " + strings.Repeat("ä", 200)
+	for _, text := range []string{"```", "a ```` b", "~~~", "</code> @someone #1", long} {
+		got := block(12, &store.Requirement{Clauses: []string{text}, Questions: []string{text}})
+		lines := strings.Split(got, "\n")
+		fence := lines[0]
+		if strings.Trim(fence, "`") != "" || lines[len(lines)-1] != fence || strings.Count(got, fence) != 2 {
+			t.Errorf("wrong fence around %q: %q", text, got)
+		}
+		for _, l := range lines[1 : len(lines)-1] {
+			if !strings.HasPrefix(l, "#12.1  ") && !strings.HasPrefix(l, "       ") && !strings.HasPrefix(l, "Question: ") && l != "" {
+				t.Errorf("a line starts like Pit's own text: %q", l)
+			}
+			if utf8.RuneCountInString(l) > width && strings.Contains(strings.TrimSpace(l), " word") {
+				t.Errorf("long line: %q", l)
+			}
+		}
+	}
+}

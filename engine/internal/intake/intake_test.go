@@ -109,13 +109,13 @@ func (p *pit) work() (n int) {
 func (p *pit) saved() []domain.Item {
 	p.Helper()
 	rows, err := p.sql.Query(p.Context(), `
-		SELECT DISTINCT ON (w.number) w.number, is_pr, state, title, body, head_sha, base_branch
+		SELECT DISTINCT ON (w.number) w.number, is_pr, state, title, body, author, head_sha, base_branch
 		FROM work_items w JOIN snapshots s ON s.work_item_id = w.id ORDER BY w.number, seq DESC`)
 	if err != nil {
 		p.Fatal(err)
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (it domain.Item, err error) {
-		err = row.Scan(&it.Number, &it.IsPR, &it.State, &it.Title, &it.Body, &it.HeadSHA, &it.BaseBranch)
+		err = row.Scan(&it.Number, &it.IsPR, &it.State, &it.Title, &it.Body, &it.Author, &it.HeadSHA, &it.BaseBranch)
 		return it, err
 	})
 	if err != nil {
@@ -644,5 +644,74 @@ func TestPollFillsInAnUnknownBaseBranch(t *testing.T) {
 	p.work()
 	if got := p.saved()[0].BaseBranch; got != githubtest.DefaultBranch {
 		t.Fatalf("base branch = %q", got)
+	}
+}
+
+func TestOnlyANewTextOfAnIssueNeedsADraft(t *testing.T) {
+	p := start(t)
+	p.fake.Open("old", false)
+	p.poll(true)
+	n, change := p.fake.Open("new", false), p.fake.Open("a change", true)
+	drafts := func(want int) {
+		t.Helper()
+		p.poll(false)
+		p.work()
+		if got := p.count(`SELECT coalesce(sum(wanted_rev), 0)::int FROM jobs WHERE kind = 'draft'`); got != want {
+			t.Fatalf("%d requests for a draft, want %d", got, want)
+		}
+	}
+	drafts(1) // not for the pull request and not for the old issue
+	p.fake.Edit(n, func(it *domain.Item) { it.Body = "- [ ] a box" })
+	p.fake.Edit(change, func(it *domain.Item) { it.Body = "a text" })
+	drafts(2)
+	p.fake.Edit(n, func(it *domain.Item) { it.Body = "- [x] a box" })
+	drafts(2)
+	p.fake.Edit(n, func(it *domain.Item) { it.State = domain.Closed })
+	drafts(2)
+	p.fake.Edit(1, func(it *domain.Item) { it.Title = "old, but edited" })
+	drafts(3)
+	p.fake.Edit(n, func(it *domain.Item) { it.State = domain.Open })
+	drafts(4) // A setting can have changed while it was closed.
+}
+
+// The draft of the old text can wait for the budget of the next day. The new text must not wait with it.
+func TestNewTextDoesNotWait(t *testing.T) {
+	p := start(t)
+	p.poll(true)
+	n := p.fake.Open("new", false)
+	p.poll(false)
+	p.work()
+	p.exec(`UPDATE jobs SET state = 'pending', run_after = now() + interval '1 day' WHERE kind = 'draft'`)
+	p.fake.Edit(n, func(it *domain.Item) { it.Title = "other" })
+	p.poll(false)
+	if worked, err := p.runner.Once(t.Context()); !worked || err != nil {
+		t.Fatal(worked, err)
+	}
+	if p.count(`SELECT count(*) FROM jobs WHERE kind = 'draft' AND run_after <= now()`) != 1 {
+		t.Fatal("the new text waits")
+	}
+}
+
+// GitHub can change how it shows a text. A new name of the author is not a change of the item either.
+func TestWhatIsNoEdit(t *testing.T) {
+	p := start(t)
+	n := p.fake.Open("one", false)
+	p.fake.Edit(n, func(it *domain.Item) { it.Body = "text" })
+	p.poll(true)
+	p.fake.Edit(n, func(it *domain.Item) { it.Author = "renamed" })
+	p.poll(true)
+	p.work()
+	if p.count(`SELECT count(*) FROM jobs WHERE kind <> 'refresh'`) != 0 {
+		t.Fatal("a new name of the author starts work")
+	}
+	p.fake.Edit(n, func(it *domain.Item) { it.Title = "two" })
+	p.poll(true)
+	p.work()
+	p.exec(`UPDATE snapshots SET html = '<p>older look</p>'`)
+	p.exec(`UPDATE jobs SET state = 'pending', wanted_rev = wanted_rev + 1 WHERE kind = 'refresh'`)
+	before := p.count(`SELECT count(*) FROM snapshots`)
+	p.work()
+	if p.count(`SELECT count(*) FROM snapshots`) != before {
+		t.Fatal("the same text is stored again")
 	}
 }

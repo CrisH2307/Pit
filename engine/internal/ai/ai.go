@@ -5,8 +5,6 @@ package ai
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/CrisH2307/Pit/engine/internal/domain"
 	"github.com/CrisH2307/Pit/engine/internal/policy"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
@@ -39,14 +38,16 @@ type Client struct {
 	Log   *slog.Logger
 	Time  time.Duration // the longest time for one call
 
-	rules policy.AI
-	key   string
-	http  *http.Client
+	private func(context.Context) (bool, error)
+	rules   policy.AI
+	key     string
+	http    *http.Client
 }
 
-// New needs a policy that was loaded with policy.Load. The key may be empty for a server that needs none.
-func New(rules policy.AI, key string, db *store.Store, log *slog.Logger) *Client {
-	return &Client{Store: db, Log: log, Time: callTime, rules: rules, key: strings.TrimSpace(key), http: &http.Client{
+// New needs a policy that was loaded with policy.Load. The key may be empty for a server that needs none. private
+// reports if the text comes from a private repository.
+func New(rules policy.AI, key string, private func(context.Context) (bool, error), db *store.Store, log *slog.Logger) *Client {
+	return &Client{Store: db, Log: log, Time: callTime, private: private, rules: rules, key: strings.TrimSpace(key), http: &http.Client{
 		// A redirect could send the key and the text to another server.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -55,7 +56,7 @@ func New(rules policy.AI, key string, db *store.Store, log *slog.Logger) *Client
 // Question is what Pit asks.
 type Question struct {
 	WorkItemID    int64
-	ByApprover    bool // An approver wrote the input.
+	ByApprover    bool // An approver opened the issue.
 	PromptVersion string
 	Prompt        string                    // Pit's own words
 	Input         string                    // text from people, which can hold anything
@@ -74,9 +75,16 @@ type message struct {
 	Content string `json:"content"`
 }
 
-// Ask returns the stored answer if there is one. Otherwise it calls the model. An error is about the database, or
-// means that Pit is stopping. Everything that goes wrong with the AI is an Answer with a reason.
+// Ask returns the stored answer if there is one. Otherwise it calls the model. An error is about the database
+// or GitHub, or means that Pit is stopping. Everything that goes wrong with the AI is an Answer with a reason.
 func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
+	if !c.rules.PrivateRepositories {
+		if private, err := c.private(ctx); err != nil {
+			return Answer{}, err
+		} else if private {
+			return Answer{Reason: "the repository is private, and the policy file does not allow to send its text to the AI"}, nil
+		}
+	}
 	model := c.rules.Models[0]
 	body, err := json.Marshal(map[string]any{
 		"model":           model.Name,
@@ -90,7 +98,7 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 	// Not the prices, because they do not change an answer.
 	settings := fmt.Sprintf("%q %q %q %d", c.rules.Address, model.Name, model.Answers, model.MaxOutputTokens)
 	r, err := c.Store.ReserveCall(ctx, store.Call{
-		Settings: hash(settings), PromptVersion: q.PromptVersion, InputHash: hash(q.Input), Model: model.Name,
+		Settings: domain.Hash(settings), PromptVersion: q.PromptVersion, InputHash: domain.Hash(q.Input), Model: model.Name,
 		WorkItemID: q.WorkItemID, ByApprover: q.ByApprover,
 		// A token is at least one byte, so the request has at most as many tokens as bytes.
 		Cost: cost(model, len(body), model.MaxOutputTokens),
@@ -118,11 +126,6 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 		return Answer{}, ctx.Err()
 	}
 	return Answer{result.Output, result.Reason, again}, nil
-}
-
-func hash(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
 }
 
 // cost returns the price in millionths of a US dollar. A price of 3 dollars per million tokens is 3
