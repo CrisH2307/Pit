@@ -70,7 +70,7 @@ linked PR merged       -> refresh job -> active, and the superseded clauses reti
 - When Pit first sees that the PR was merged into the target branch, one transaction activates the approved clauses and retires the superseded ones (AC30). The link is fixed at that moment. Later edits of the PR text change nothing, and PRs merged before the first scan activate nothing.
 - The first merged PR counts for the whole issue. The README advises one issue per PR.
 - A merge into another branch activates nothing. The PR comment says so and names the `baseline` command.
-- If an approval and a merge happen at the same moment, one waits for the other. So the clauses always become active.
+- If an approval and a merge happen at the same moment, one waits for the other. If the merge was first, the comment tells the approver to use `baseline`.
 
 **Commands**
 
