@@ -16,6 +16,7 @@ type Kind string
 const (
 	Refresh Kind = "refresh" // read the item from GitHub
 	Comment Kind = "comment" // bring Pit's comment up to date
+	Check   Kind = "check"   // look at the comment again some time after a write
 )
 
 // Lease is how long a worker owns a job. After that, another worker may take it.
@@ -55,6 +56,26 @@ func Request(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind) error 
 		return fmt.Errorf("request %s for item %d: %w", kind, workItemID, err)
 	}
 	return nil
+}
+
+// RequestLater asks for work after a wait. A second request moves the start, it does not add a job.
+func RequestLater(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind, wait time.Duration) error {
+	if err := Request(ctx, tx, workItemID, kind); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE jobs SET run_after = now() + $3 WHERE work_item_id = $1 AND kind = $2 AND state = 'pending'`,
+		workItemID, kind, wait)
+	return err
+}
+
+// Holds reports whether a job still belongs to this claim, and will for the given time.
+func (s *Store) Holds(ctx context.Context, j *Job, during time.Duration) (ok bool, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM jobs
+			WHERE id = $1 AND token = $2 AND state = 'running' AND lease_until > now() + $3)`,
+		j.ID, j.Token, during).Scan(&ok)
+	return ok, err
 }
 
 // Claim takes the job of the given kinds that has waited longest. It returns nil if there is nothing to do.
