@@ -345,7 +345,7 @@ func TestWarningsDoNotDisappearByChance(t *testing.T) {
 
 	// The words change, and the AI does not find the clash again.
 	p.rewrite(two, "", "Users may delete their profile")
-	p.shows(two, "**W1** was open on an earlier text, and was not found again. Check it before you approve.\n\n```\nEarlier text: "+remove+"\n#1.1: "+keep+"\n```")
+	p.shows(two, "**W1** was open on an earlier text, and was not found again. Check it before you approve, or dismiss it.\n\n```\nEarlier text: "+remove+"\n#1.1: "+keep+"\n```")
 	p.hides(two, "Warning W1")
 
 	// It finds it after the next edit. That is a new warning, because its words are new.
@@ -790,4 +790,99 @@ func TestAnswerForAnOldText(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("SaveComparison() = %v, %v for an old text", ok, err)
 	}
+}
+
+func TestAC26_OnlyAnApproverCanDismiss(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove)
+	p.fake.AddComment(two, "stranger", "/pit dismiss W1 because")
+	p.sync()
+	p.shows(two, warn)
+	p.hides(two, "Last command")
+	for _, wrong := range []string{"", "W1", "1 no", "W no", "W-1 no", "W99999999999 no", "W2 no", "#1.1 no", "W1 " + strings.Repeat("x", 501)} {
+		p.say(two, "/pit dismiss "+wrong)
+		p.shows(two, warn, "Last command: Nothing was dismissed")
+	}
+}
+
+func TestAC28_DismissActsOnce(t *testing.T) {
+	p := start(t)
+	one := p.issue("", keep)
+	p.approve(one, " baseline")
+	two := p.issue("", remove)
+	p.approve(two, "")
+	p.say(two, "/pit dismiss w1 Invoices are not part of the account")
+	p.shows(two, "Dismissed by an approver: W1.", "Last command: Warning W1 is dismissed.")
+	p.hides(two, "Warning W1:")
+	p.shows(one, "Dismissed by an approver: W1.")
+	p.hides(one, "Warning W1:")
+	p.say(one, "/pit dismiss W1 another reason")
+	p.shows(one, "because W1 is not an open warning")
+	p.sync()
+	var by, reason string
+	if err := p.sql.QueryRow(t.Context(), `SELECT dismissed_by, dismissed_reason FROM warnings`).Scan(&by, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if by != boss || reason != "Invoices are not part of the account" {
+		t.Fatalf("dismissed by %q because %q", by, reason)
+	}
+}
+
+func TestDismissIsForTheseWords(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove)
+	p.say(two, "/pit dismiss W1 no problem")
+
+	// The same words stay dismissed, also with another model.
+	p.exec(`DELETE FROM comparisons`)
+	p.rewrite(two, "", "First", remove)
+	p.asked(2)
+	p.shows(two, "Dismissed by an approver: W1.")
+	p.hides(two, "**Warning")
+
+	// Other words are a new warning.
+	p.rewrite(two, "", "First", "Users can delete everything")
+	p.shows(two, "**Warning W2:** `#2.2`")
+	p.hides(two, "W1")
+	p.rewrite(two, "", "First", remove)
+	p.shows(two, "Dismissed by an approver: W1.")
+}
+
+func TestDismissAnEarlierWarning(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove)
+	p.ai.blind = true
+	p.rewrite(two, "", "Another text")
+	p.shows(two, "**W1** was open on an earlier text")
+	p.say(two, "/pit dismiss W1 it is gone")
+	p.hides(two, "**W1**", "Dismissed by")
+}
+
+func TestWarningsOnPullRequests(t *testing.T) {
+	p := start(t)
+	pr := func(issue int) int {
+		n := p.fake.Open("Title", true)
+		p.edit(n, func(it *domain.Item) { it.Body = fmt.Sprintf("Requirement: #%d", issue) })
+		return n
+	}
+	one := p.issue("", keep)
+	p.approve(one, "")
+	two := p.issue("", remove)
+	first, second := pr(one), pr(two)
+	p.shows(two, "Warning W1")
+	p.hides(first, "W1") // The other clause is only a draft.
+	p.hides(second, "W1")
+	p.approve(two, "")
+	p.shows(first, "Requirement #1: approved. Open warnings, see the issue: W1 (`#1.1` and `#2.1`)")
+	p.shows(second, "Requirement #2: approved. Open warnings, see the issue: W1 (`#2.1` and `#1.1`)")
+	p.state(two, domain.Closed)
+	p.hides(first, "W1")
+	p.state(two, domain.Open)
+	p.shows(first, "W1")
+	p.say(one, "/pit dismiss W1 no problem")
+	p.hides(first, "W1")
+	p.hides(second, "W1")
 }
