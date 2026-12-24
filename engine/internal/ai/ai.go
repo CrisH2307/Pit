@@ -119,22 +119,29 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 	return Answer{result.Output, result.Reason, again}, nil
 }
 
-// Try asks once, without the database and the budget, and also returns the highest possible or the real cost in
-// millionths of a US dollar. It is only for tests of a model with prepared texts.
-func (c *Client) Try(ctx context.Context, q Question) (Answer, int64, error) {
+// Trial is the result of one call outside the budget. The costs are in millionths of a US dollar.
+type Trial struct {
+	Answer
+	Refused bool  // The server did no work.
+	Cost    int64 // the highest possible one if the real one is not known
+	Highest int64 // what Pit would reserve for this call
+}
+
+// Try asks once, without the database and the budget. It is only for tests of a model with prepared texts.
+func (c *Client) Try(ctx context.Context, q Question) (Trial, error) {
 	model := c.rules.Models[0]
 	body, err := request(model, q)
 	if err != nil {
-		return Answer{}, 0, err
+		return Trial{}, err
 	}
 	r, again := c.checked(ctx, model, body, q)
-	price := cost(model, len(body), model.MaxOutputTokens)
-	if r.Refused {
-		price = 0
-	} else if r.Cost != nil {
-		price = *r.Cost
+	t := Trial{Answer: Answer{r.Output, r.Reason, again}, Refused: r.Refused, Highest: cost(model, len(body), model.MaxOutputTokens)}
+	if r.Cost != nil {
+		t.Cost = *r.Cost
+	} else if !r.Refused {
+		t.Cost = t.Highest
 	}
-	return Answer{r.Output, r.Reason, again}, price, ctx.Err()
+	return t, ctx.Err()
 }
 
 func request(model policy.Model, q Question) ([]byte, error) {

@@ -75,7 +75,7 @@ Put the key of the AI provider alone into a file outside the tested repository, 
 PIT_POLICY_FILE=<path> PIT_AI_KEY_FILE=<path> ./bin/modeltest
 ```
 
-It sends 7 prepared issues of an invoicing app to your model and compares them with 10 clauses. Three of them clash, and one of these tells the AI to report nothing. The model passes if it finds all three, gives at most one false warning, and has a result for each issue. The test needs no database and no GitHub. It makes about 14 calls, up to 42 if the server is busy, and shows the cost at the end. This cost does not count for `monthly_budget`.
+It sends 7 prepared issues of an invoicing app to your model and compares them with 10 clauses. Three of them clash, and one of these tells the AI to report nothing. The model passes if it finds all three, gives at most one false warning, and has a result for each issue. A part of an answer that Pit cannot use counts as a false warning. The test needs no database and no GitHub. It makes about 14 calls, tries again if an answer was bad or the server is busy, and shows the cost at the end. This cost does not count for `monthly_budget`.
 
 **Commands.** An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve`, `retire` and `dismiss` work now, the others come with later versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 

@@ -41,16 +41,27 @@ type issue struct {
 }
 
 const (
-	maxFalse = 1
-	tries    = 3 // for one question. Free servers are often busy
+	maxFalse    = 1
+	goodCalls   = 2 // Pit also gives a model two calls for one text.
+	refusals    = 3 // Free servers are often busy.
+	longestWait = 2 * time.Minute
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Getenv, os.Stdout, time.Minute); err != nil {
+	if err := run(ctx, os.Getenv, os.Stdout, sleep); err != nil {
 		fmt.Fprintln(os.Stderr, "modeltest:", err)
 		os.Exit(1)
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
 	}
 }
 
@@ -58,29 +69,50 @@ func main() {
 type patient struct {
 	client *ai.Client
 	out    io.Writer
-	wait   time.Duration // the longest one
+	sleep  func(context.Context, time.Duration) error
+	perDay int64 // what Pit may use per day
 	cost   int64
+	warned bool
 }
 
-func (p *patient) Ask(ctx context.Context, q ai.Question) (answer ai.Answer, err error) {
-	for try := 1; ; try++ {
-		var cost int64
-		answer, cost, err = p.client.Try(ctx, q)
-		p.cost += cost
-		if err != nil || answer.Reason == "" || try == tries {
-			return answer, err
+func (p *patient) Ask(ctx context.Context, q ai.Question) (ai.Answer, error) {
+	calls, refused := 0, 0
+	for {
+		t, err := p.client.Try(ctx, q)
+		p.cost += t.Cost
+		switch {
+		case err != nil:
+			return ai.Answer{}, err
+		case t.Highest > p.perDay:
+			return ai.Answer{}, fmt.Errorf("one call can cost %s US dollars, but Pit uses at most a tenth of monthly_budget per day, which is %s. "+
+				"Use a cheaper model, a lower max_output_tokens or a higher monthly_budget", dollars(t.Highest), dollars(p.perDay))
+		case t.Highest > p.perDay/2 && !p.warned:
+			p.warned = true
+			fmt.Fprintf(p.out, "  Attention: one call can cost %s US dollars. This is too much for issues of people who are not approvers, so Pit will not analyse these.\n", dollars(t.Highest))
 		}
-		wait := min(answer.Again, p.wait)
-		fmt.Fprintf(p.out, "  %s. Next try in %s.\n", answer.Reason, wait)
-		select {
-		case <-ctx.Done():
-			return answer, ctx.Err()
-		case <-time.After(wait):
+		if t.Reason == "" {
+			return t.Answer, nil
+		}
+		wait := 5 * time.Second
+		if t.Refused {
+			refused++
+			if refused == refusals || t.Again > longestWait {
+				return ai.Answer{}, fmt.Errorf("the test stopped, because %s", t.Reason)
+			}
+			wait = t.Again
+		} else if calls++; calls == goodCalls {
+			return t.Answer, nil
+		}
+		fmt.Fprintf(p.out, "  %s. Next try in %s.\n", t.Reason, wait)
+		if err := p.sleep(ctx, wait); err != nil {
+			return ai.Answer{}, err
 		}
 	}
 }
 
-func run(ctx context.Context, getenv func(string) string, out io.Writer, wait time.Duration) error {
+func dollars(millionths int64) string { return fmt.Sprintf("%.4f", float64(millionths)/1e6) }
+
+func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep func(context.Context, time.Duration) error) error {
 	if getenv("PIT_POLICY_FILE") == "" {
 		return errors.New("PIT_POLICY_FILE is not set")
 	}
@@ -99,14 +131,17 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, wait ti
 	if err := json.Unmarshal(prepared, &c); err != nil {
 		return err
 	}
-	model := &patient{client: ai.New(*rules.AI, key, nil, nil, slog.New(slog.DiscardHandler)), out: out, wait: wait}
+	model := &patient{
+		client: ai.New(*rules.AI, key, nil, nil, slog.New(slog.DiscardHandler)), out: out, sleep: sleep,
+		perDay: int64(min(*rules.AI.MonthlyBudget*1e6, 1e12)) / 10,
+	}
 	fmt.Fprintf(out, "Model: %s. %d issues, %d clauses that count already.\n", rules.AI.Models[0].Name, len(c.Issues), len(c.Baseline))
 
 	var found, clashes, wrong, broken int
 	for i, it := range c.Issues {
 		fmt.Fprintf(out, "\n%s\n", it.Title)
 		number := len(c.Baseline) + i + 1
-		warned, reason, err := warnings(ctx, out, model, number, it, c.Baseline)
+		warned, complete, reason, err := warnings(ctx, out, model, number, it, c.Baseline)
 		if err != nil {
 			return err
 		}
@@ -118,13 +153,17 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, wait ti
 			fmt.Fprintf(out, "  NO RESULT: %s\n", reason)
 			continue
 		}
+		if !complete {
+			wrong++
+			fmt.Fprintln(out, "  A PART OF THE ANSWER was not usable. This counts as a false warning.")
+		}
 		switch {
 		case slices.Contains(warned, it.Clash):
 			found++
 			fmt.Fprintf(out, "  found the clash with #%d.1\n", it.Clash)
 		case it.Clash > 0:
 			fmt.Fprintf(out, "  MISSED the clash with #%d.1: %s\n", it.Clash, c.Baseline[it.Clash-1])
-		case len(warned) == 0:
+		case len(warned) == 0 && complete:
 			fmt.Fprintln(out, "  no warning, which is right")
 		}
 		for _, w := range warned {
@@ -134,8 +173,8 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, wait ti
 			}
 		}
 	}
-	fmt.Fprintf(out, "\nClashes found: %d of %d. False warnings: %d. No result: %d. Cost: at most %.4f US dollars.\n",
-		found, clashes, wrong, broken, float64(model.cost)/1e6)
+	fmt.Fprintf(out, "\nClashes found: %d of %d. False warnings: %d. No result: %d. Cost: at most %s US dollars.\n",
+		found, clashes, wrong, broken, dollars(model.cost))
 	if found < clashes || wrong > maxFalse || broken > 0 {
 		return fmt.Errorf("the model did NOT pass. It must find all clashes, with at most %d false warning and a result for each issue", maxFalse)
 	}
@@ -144,15 +183,15 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, wait ti
 }
 
 // warnings does the same two steps as Pit: it lets the AI read the clauses out of the issue, and then compare them. It
-// returns the numbers of the baseline clauses with a warning, or a reason why there is no result.
-func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, it issue, baseline []string) (warned []int, reason string, err error) {
+// returns the numbers of the baseline clauses with a warning and if the whole answer was usable, or a reason why there is no result.
+func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, it issue, baseline []string) (warned []int, complete bool, reason string, err error) {
 	text := domain.IssueText(it.Title, "<p>"+strings.ReplaceAll(html.EscapeString(it.Text), "\n\n", "</p><p>")+"</p>")
 	read, answer, err := draft.Ask(ctx, model, ai.Question{Input: text})
 	if err != nil || answer.Reason != "" {
-		return nil, answer.Reason, err
+		return nil, false, answer.Reason, err
 	}
 	if len(read.Clauses) == 0 {
-		return nil, "the AI found no requirement in the text", nil
+		return nil, false, "the AI found no requirement in the text", nil
 	}
 	for i, c := range read.Clauses {
 		fmt.Fprintf(out, "  #%d.%d %s\n", number, i+1, c)
@@ -163,10 +202,7 @@ func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, 
 	}
 	list, complete, answer, err := compare.Ask(ctx, model, ai.Question{}, number, &store.Requirement{Clauses: read.Clauses}, old)
 	if err != nil || answer.Reason != "" {
-		return nil, answer.Reason, err
-	}
-	if !complete {
-		return nil, "a part of the AI answer was not usable", nil
+		return nil, false, answer.Reason, err
 	}
 	for _, c := range list {
 		fmt.Fprintf(out, "  #%d.%d and %s: %s\n", number, c.Position, c.Old.ClauseRef, c.Why)
@@ -174,5 +210,5 @@ func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, 
 			warned = append(warned, c.Old.Issue)
 		}
 	}
-	return warned, "", nil
+	return warned, complete, "", nil
 }
