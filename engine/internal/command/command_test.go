@@ -185,6 +185,9 @@ func TestAC26_OtherPeopleChangeNothing(t *testing.T) {
 	if writes() != old {
 		t.Fatal("Pit wrote something for a stranger")
 	}
+	p.fake.AddComment(n, "Boss", "/pit note x") // The same words of an approver do work.
+	p.see()
+	p.mustHaveNotes("x")
 }
 
 func TestAC26_ApproverIsCheckedWhenTheCommandRuns(t *testing.T) {
@@ -192,7 +195,7 @@ func TestAC26_ApproverIsCheckedWhenTheCommandRuns(t *testing.T) {
 	n := p.open()
 	p.fake.AddComment(n, "Boss", "/pit note x")
 	p.poll(false)
-	// A restart with a new policy file, before the job runs.
+	// The person is no longer an approver when the job runs.
 	p.runner.Handlers[store.RunCommands] = command.Run(p.runner.Store, func(string) bool { return false }, nil)
 	p.work()
 	if got := p.answer(n); strings.Contains(got, "Last command") {
@@ -394,6 +397,20 @@ func TestCommandOnAnIssueThatPitDoesNotKnowYet(t *testing.T) {
 	p.see()
 	p.mustHaveNotes("x")
 	if got := p.answer(n); got != "Last command: Noted." {
+		t.Fatalf("answer = %q", got)
+	}
+}
+
+func TestTheNewestAnswerIsShown(t *testing.T) {
+	p := start(t)
+	n := p.open()
+	wrong := p.fake.AddComment(n, "Boss", "/pitt note first")
+	p.fake.AddComment(n, "Boss", "/pit note second")
+	p.see()
+	p.fake.EditComment(wrong, "/pit note first")
+	p.see()
+	p.mustHaveNotes("second")
+	if got := p.answer(n); !strings.Contains(got, "was edited") {
 		t.Fatalf("answer = %q", got)
 	}
 }

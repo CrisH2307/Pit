@@ -76,11 +76,11 @@ func AnswerCommand(ctx context.Context, tx pgx.Tx, commentID int64, answer strin
 	return nil
 }
 
-// LastAnswer returns the answer to the newest command that Pit did not ignore, or nothing.
+// LastAnswer returns the newest answer, or nothing.
 func (s *Store) LastAnswer(ctx context.Context, workItemID int64) (answer string, err error) {
 	err = s.pool.QueryRow(ctx, `
 		SELECT answer FROM commands WHERE work_item_id = $1 AND outcome = 'answered'
-		ORDER BY comment_id DESC LIMIT 1`, workItemID).Scan(&answer)
+		ORDER BY ran_at DESC, comment_id DESC LIMIT 1`, workItemID).Scan(&answer)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

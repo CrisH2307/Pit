@@ -3,6 +3,7 @@ package command
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -31,11 +32,14 @@ func Run(db *store.Store, isApprover func(login string) bool, known map[string]F
 		return func(tx pgx.Tx) error {
 			answered := false
 			for _, c := range waiting {
-				var answer string // Other people get no answer. They could otherwise use up Pit's limit for writing.
+				var answer string // Other people get no answer. Otherwise they could make Pit write until it reaches its limit.
 				if isApprover(c.Actor) {
 					var err error
 					if answer, err = run(ctx, tx, c, known); err != nil {
 						return err
+					}
+					if answer == "" {
+						return fmt.Errorf("command %d gave no answer", c.CommentID)
 					}
 					answered = true
 				}
