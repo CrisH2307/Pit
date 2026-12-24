@@ -383,6 +383,20 @@ func TestWarningsDoNotDisappearByChance(t *testing.T) {
 	p.shows(two, "Warning W2")
 }
 
+func TestWarningThatCameBackStays(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove)
+	p.ai.blind = true
+	p.rewrite(two, "", "Another text")
+	p.approve(two, "")
+	p.hides(two, "W1")
+	p.rewrite(two, "", remove)
+	p.shows(two, warn)
+	p.rewrite(two, "", "Users may delete their profile")
+	p.shows(two, "**W1** was open on an earlier text")
+}
+
 func TestDecoyDoesNotHideAClash(t *testing.T) {
 	for name, clauses := range map[string][]string{
 		"below": {"Users can erase their account", "Admins can delete test invoices"},

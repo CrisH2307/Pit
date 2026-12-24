@@ -512,3 +512,46 @@ func TestBackoff(t *testing.T) {
 		})
 	}
 }
+
+func TestSavesDoNotBlockEachOther(t *testing.T) {
+	s := open(t)
+	one, two := s.item(t, 1), s.item(t, 2)
+	s.request(t, one, Refresh)
+	s.request(t, two, Refresh)
+	s.request(t, one, Comment)
+	s.request(t, two, Comment)
+	first, err := s.Claim(t.Context(), Refresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Claim(t.Context(), Refresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, met := make(chan bool), make(chan bool)
+	done := make(chan error)
+	go func() {
+		done <- s.Finish(t.Context(), first, func(tx pgx.Tx) error {
+			if err := Request(t.Context(), tx, two, Comment); err != nil {
+				return err
+			}
+			close(started)
+			select {
+			case <-met:
+			case <-time.After(300 * time.Millisecond): // The other one waits.
+			}
+			return Request(t.Context(), tx, one, Comment)
+		})
+	}()
+	<-started
+	err = s.Finish(t.Context(), second, func(tx pgx.Tx) error {
+		if err := Request(t.Context(), tx, one, Comment); err != nil {
+			return err
+		}
+		close(met)
+		return Request(t.Context(), tx, two, Comment)
+	})
+	if other := <-done; err != nil || other != nil {
+		t.Fatalf("%v and %v", err, other)
+	}
+}

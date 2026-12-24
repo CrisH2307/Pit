@@ -220,6 +220,17 @@ func closeEarlier(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requireme
 	return err
 }
 
+// openAgain opens the closed warnings of an issue whose words are back. The comment shows them again, so a later edit
+// must not make them disappear by chance.
+func openAgain(ctx context.Context, tx pgx.Tx, workItemID int64) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE warnings SET closed_at = NULL
+		WHERE closed_at IS NOT NULL AND (one_item = $1 OR two_item = $1)
+			AND EXISTS (SELECT FROM current_clauses WHERE work_item_id = one_item AND text = one_text)
+			AND EXISTS (SELECT FROM current_clauses WHERE work_item_id = two_item AND text = two_text)`, workItemID)
+	return err
+}
+
 // RequestComparison asks for a comparison of some issues. If their clauses count for others, the open drafts need a
 // comparison with them too. A job that has nothing to compare ends at once.
 func RequestComparison(ctx context.Context, tx pgx.Tx, issues ...int64) error {
