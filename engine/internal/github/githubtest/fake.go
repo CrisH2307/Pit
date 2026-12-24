@@ -1,0 +1,295 @@
+// Package githubtest is a small GitHub server for tests. It has its own clock, real pages and planned faults.
+package githubtest
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/CrisH2307/Pit/engine/internal/domain"
+)
+
+// Repo is the name of the repository in the fake.
+const Repo = "Owner/Repo"
+
+// AppID is the App that the fake accepts.
+const AppID = "42"
+
+// PageSize is small, so that tests read several pages.
+const PageSize = 3
+
+// Key is a private key for tests. It is made new for each run.
+var Key = sync.OnceValue(func() []byte {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+})
+
+type item struct {
+	domain.Item
+	updated time.Time
+}
+
+// Server holds the state. Its methods are safe for use by many goroutines.
+type Server struct {
+	URL string
+
+	mu     sync.Mutex
+	now    time.Time
+	items  map[int]*item
+	next   int
+	fault  func(w http.ResponseWriter, r *http.Request) bool // true: the request was answered
+	before func(r *http.Request)                             // runs before a request, without the lock
+	tokens int
+	seen   []string
+}
+
+// New starts a server. Its clock is far away from the local one.
+func New(t *testing.T) *Server {
+	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}}
+	server := httptest.NewServer(s)
+	t.Cleanup(server.Close)
+	s.URL = server.URL
+	return s
+}
+
+// Open creates an issue or pull request and returns its number.
+func (s *Server) Open(title string, isPR bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.next++
+	it := &item{Item: domain.Item{Number: s.next, IsPR: isPR, State: domain.Open, Title: title}}
+	if isPR {
+		it.HeadSHA = sha()
+	}
+	s.items[s.next] = it
+	s.touch(it)
+	return s.next
+}
+
+// Edit changes an item and its update time.
+func (s *Server) Edit(number int, change func(*domain.Item)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if it, ok := s.items[number]; ok {
+		change(&it.Item)
+		s.touch(it)
+	}
+}
+
+// PushSilently changes the head of a pull request but not its update time.
+func (s *Server) PushSilently(number int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items[number].HeadSHA = sha()
+}
+
+// Push changes the head of a pull request.
+func (s *Server) Push(number int) { s.Edit(number, func(it *domain.Item) { it.HeadSHA = sha() }) }
+
+// Delete removes an item. GitHub does not show this as a change.
+func (s *Server) Delete(number int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.items, number)
+}
+
+// Items returns the current content of everything, ordered by number.
+func (s *Server) Items() (list []domain.Item) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, it := range s.items {
+		list = append(list, it.Item)
+	}
+	slices.SortFunc(list, func(a, b domain.Item) int { return a.Number - b.Number })
+	return list
+}
+
+// Fault answers requests in place of the server when it returns true. Nil removes it.
+func (s *Server) Fault(f func(w http.ResponseWriter, r *http.Request) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fault = f
+}
+
+// Before runs a function at the start of each request. It can change the server. Nil removes it.
+func (s *Server) Before(f func(r *http.Request)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.before = f
+}
+
+// Requests returns the method and path of all requests so far.
+func (s *Server) Requests() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.seen)
+}
+
+func (s *Server) touch(it *item) {
+	s.now = s.now.Add(time.Minute)
+	it.updated = s.now
+}
+
+func sha() string {
+	b := make([]byte, 20)
+	rand.Read(b)
+	return fmt.Sprintf("%x", b)
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	before := s.before
+	s.mu.Unlock()
+	if before != nil {
+		before(r)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seen = append(s.seen, r.Method+" "+r.URL.Path)
+	w.Header().Set("Date", s.now.Format(http.TimeFormat))
+	if s.fault != nil && s.fault(w, r) {
+		return
+	}
+	const repo = "/repos/" + Repo
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+repo+"/installation", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, map[string]any{"id": 7})
+	})
+	mux.HandleFunc("POST /app/installations/7/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		s.tokens++
+		answer(w, 201, map[string]any{"token": s.token()})
+	})
+	mux.HandleFunc("GET "+repo, s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, map[string]any{"full_name": Repo})
+	}))
+	mux.HandleFunc("GET "+repo+"/issues", s.signedIn(s.listIssues))
+	mux.HandleFunc("GET "+repo+"/pulls", s.signedIn(s.listPulls))
+	mux.HandleFunc("GET "+repo+"/issues/{number}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		if it := s.find(r); it != nil {
+			answer(w, 200, issue(it))
+			return
+		}
+		answer(w, 410, map[string]any{"message": "This issue was deleted"})
+	}))
+	mux.HandleFunc("GET "+repo+"/pulls/{number}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		if it := s.find(r); it != nil && it.IsPR {
+			answer(w, 200, pull(it))
+			return
+		}
+		answer(w, 404, map[string]any{"message": "Not Found"})
+	}))
+	mux.ServeHTTP(w, r)
+}
+
+func (s *Server) token() string { return fmt.Sprintf("token-%d", s.tokens) }
+
+// RevokeToken makes the current token invalid.
+func (s *Server) RevokeToken() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens++
+}
+
+func (s *Server) signedIn(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.tokens == 0 || r.Header.Get("Authorization") != "Bearer "+s.token() {
+			answer(w, 401, map[string]any{"message": "Bad credentials"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) find(r *http.Request) *item {
+	n, _ := strconv.Atoi(r.PathValue("number"))
+	return s.items[n]
+}
+
+func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	since, _ := time.Parse(time.RFC3339, q.Get("since"))
+	var list []*item
+	for _, it := range s.items {
+		if (q.Get("state") == "all" || it.State == domain.Open) && !it.updated.Before(since) {
+			list = append(list, it)
+		}
+	}
+	slices.SortFunc(list, func(a, b *item) int {
+		if q.Get("sort") == "updated" {
+			if q.Get("direction") == "asc" {
+				return a.updated.Compare(b.updated)
+			}
+			return b.updated.Compare(a.updated)
+		}
+		return b.Number - a.Number
+	})
+	page(w, r, s.URL, list, issue)
+}
+
+func (s *Server) listPulls(w http.ResponseWriter, r *http.Request) {
+	var list []*item
+	for _, it := range s.items {
+		if it.IsPR && it.State == domain.Open {
+			list = append(list, it)
+		}
+	}
+	slices.SortFunc(list, func(a, b *item) int { return a.Number - b.Number })
+	page(w, r, s.URL, list, pull)
+}
+
+func page(w http.ResponseWriter, r *http.Request, base string, list []*item, show func(*item) any) {
+	q := r.URL.Query()
+	n, _ := strconv.Atoi(q.Get("page"))
+	n = max(n, 1)
+	start, end := min((n-1)*PageSize, len(list)), min(n*PageSize, len(list))
+	if end < len(list) {
+		q.Set("page", strconv.Itoa(n+1))
+		w.Header().Set("Link", fmt.Sprintf(`<%s%s?%s>; rel="next", <%s/x>; rel="last"`, base, r.URL.Path, q.Encode(), base))
+	}
+	out := []any{}
+	for _, it := range list[start:end] {
+		out = append(out, show(it))
+	}
+	answer(w, 200, out)
+}
+
+func issue(it *item) any {
+	m := map[string]any{"number": it.Number, "title": it.Title, "body": it.Body, "state": "closed"}
+	if it.Body == "" {
+		m["body"] = nil
+	}
+	if it.State == domain.Open {
+		m["state"] = "open"
+	}
+	if it.IsPR {
+		pr := map[string]any{"merged_at": nil}
+		if it.State == domain.Merged {
+			pr["merged_at"] = it.updated
+		}
+		m["pull_request"] = pr
+	}
+	return m
+}
+
+func pull(it *item) any {
+	return map[string]any{"number": it.Number, "head": map[string]any{"sha": it.HeadSHA}}
+}
+
+func answer(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}

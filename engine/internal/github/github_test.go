@@ -1,0 +1,164 @@
+package github_test
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CrisH2307/Pit/engine/internal/domain"
+	"github.com/CrisH2307/Pit/engine/internal/github"
+	"github.com/CrisH2307/Pit/engine/internal/github/githubtest"
+)
+
+func client(t *testing.T) (*github.Client, *githubtest.Server) {
+	fake := githubtest.New(t)
+	c, err := github.New(fake.URL, githubtest.AppID, githubtest.Key(), githubtest.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, fake
+}
+
+func TestChangeBetweenPagesHidesNothing(t *testing.T) {
+	c, fake := client(t)
+	for range 10 {
+		fake.Open("item", false)
+	}
+	lists := 0
+	fake.Before(func(r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/issues") {
+			if lists++; lists == 2 {
+				fake.Edit(1, func(it *domain.Item) { it.Title = "moved to the front" })
+			}
+		}
+	})
+	items, at, err := c.Changed(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[int]bool{}
+	for _, it := range items {
+		found[it.Number] = true
+	}
+	// Item 1 moved, so this call may miss it. The next one must find it. All others must be here.
+	for n := 2; n <= 10; n++ {
+		if !found[n] {
+			t.Errorf("item %d is missing", n)
+		}
+	}
+	next, _, err := c.Changed(t.Context(), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range next {
+		if it.Number == 1 && it.Title == "moved to the front" {
+			return
+		}
+	}
+	t.Fatalf("the next call did not find the changed item: %+v", next)
+}
+
+func TestItem(t *testing.T) {
+	c, fake := client(t)
+	fake.Open("issue", false)
+	pr := fake.Open("pull request", true)
+	fake.Edit(pr, func(it *domain.Item) { it.State = domain.Merged; it.Body = "text\x00" })
+	got, err := c.Item(t.Context(), pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fake.Items()[1]
+	want.Body = "text" // Postgres cannot store the zero character.
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestWithdrawnTokenIsReplaced(t *testing.T) {
+	c, fake := client(t)
+	if err := c.CheckRepo(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fake.RevokeToken()
+	if err := c.CheckRepo(t.Context()); err == nil {
+		t.Fatal("the old token still works")
+	}
+	if err := c.CheckRepo(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWaits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code   int
+		header map[string]string
+		body   string
+		want   time.Duration // 0: not a wait
+	}{
+		"asks for a wait":     {403, map[string]string{"Retry-After": "7"}, "", 7 * time.Second},
+		"limit used up":       {403, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset(90)}, "", 90 * time.Second},
+		"limit without time":  {429, nil, "", time.Minute},
+		"second limit":        {403, nil, `{"message":"You have exceeded a secondary rate limit"}`, time.Minute},
+		"outage":              {502, nil, "", 30 * time.Second},
+		"missing permission":  {403, nil, `{"message":"Resource not accessible by integration"}`, 0},
+		"not a valid request": {422, nil, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake := client(t)
+			fake.Fault(func(w http.ResponseWriter, _ *http.Request) bool {
+				w.Header().Set("Date", now.Format(http.TimeFormat)) // far from the clock of this computer
+				for k, v := range tc.header {
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(tc.code)
+				w.Write([]byte(tc.body))
+				return true
+			})
+			err := c.CheckRepo(t.Context())
+			var wait *github.Wait
+			if errors.As(err, &wait) != (tc.want > 0) || err == nil || wait != nil && wait.For != tc.want {
+				t.Fatalf("error = %v, want a wait of %v", err, tc.want)
+			}
+		})
+	}
+}
+
+var now = time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC)
+
+func reset(seconds int) string {
+	return strconv.FormatInt(now.Add(time.Duration(seconds)*time.Second).Unix(), 10)
+}
+
+func TestRedirectIsNotFollowed(t *testing.T) {
+	c, fake := client(t)
+	n := fake.Open("moved", false)
+	fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/issues/1") {
+			return false
+		}
+		w.Header().Set("Location", "/repos/other/repo/issues/9")
+		w.WriteHeader(http.StatusMovedPermanently)
+		return true
+	})
+	it, err := c.Item(t.Context(), n)
+	if err != nil || it.State != domain.Gone {
+		t.Fatalf("Item() = %+v, %v, want it gone", it, err)
+	}
+	for _, r := range fake.Requests() {
+		if strings.Contains(r, "other") {
+			t.Fatalf("Pit read another repository: %s", r)
+		}
+	}
+}
+
+func TestBadSettings(t *testing.T) {
+	if _, err := github.New("x", "1", githubtest.Key(), "no-owner"); err == nil {
+		t.Error("accepted a repository without owner")
+	}
+	if _, err := github.New("x", "1", []byte("hello"), "a/b"); err == nil || strings.Contains(err.Error(), "hello") {
+		t.Errorf("error = %v, want one that does not show the file", err)
+	}
+}
