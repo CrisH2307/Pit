@@ -5,8 +5,6 @@ package ai
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/CrisH2307/Pit/engine/internal/domain"
 	"github.com/CrisH2307/Pit/engine/internal/policy"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
@@ -90,7 +89,7 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 	// Not the prices, because they do not change an answer.
 	settings := fmt.Sprintf("%q %q %q %d", c.rules.Address, model.Name, model.Answers, model.MaxOutputTokens)
 	r, err := c.Store.ReserveCall(ctx, store.Call{
-		Settings: hash(settings), PromptVersion: q.PromptVersion, InputHash: hash(q.Input), Model: model.Name,
+		Settings: domain.Hash(settings), PromptVersion: q.PromptVersion, InputHash: domain.Hash(q.Input), Model: model.Name,
 		WorkItemID: q.WorkItemID, ByApprover: q.ByApprover,
 		// A token is at least one byte, so the request has at most as many tokens as bytes.
 		Cost: cost(model, len(body), model.MaxOutputTokens),
@@ -118,11 +117,6 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 		return Answer{}, ctx.Err()
 	}
 	return Answer{result.Output, result.Reason, again}, nil
-}
-
-func hash(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
 }
 
 // cost returns the price in millionths of a US dollar. A price of 3 dollars per million tokens is 3

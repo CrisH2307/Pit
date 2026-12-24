@@ -142,8 +142,8 @@ func (s *Store) Snapshot(ctx context.Context, workItemID int64) (Snapshot, error
 // again at 1, while GitHub already shows a later number.
 func Renumber(ctx context.Context, tx pgx.Tx, workItemID int64, seq int) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, head_sha, base_branch)
-		SELECT work_item_id, $2, is_pr, state, title, body, head_sha, base_branch FROM snapshots
+		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, author, head_sha, base_branch)
+		SELECT work_item_id, $2, is_pr, state, title, body, author, head_sha, base_branch FROM snapshots
 		WHERE work_item_id = $1 AND seq < $2 ORDER BY seq DESC LIMIT 1`, workItemID, seq)
 	return err
 }
@@ -155,13 +155,13 @@ type stored struct {
 }
 
 const selectCurrent = `
-	SELECT DISTINCT ON (w.id) w.id, s.seq, w.number, s.is_pr, s.state, s.title, s.body, s.head_sha, s.base_branch
+	SELECT DISTINCT ON (w.id) w.id, s.seq, w.number, s.is_pr, s.state, s.title, s.body, s.author, s.head_sha, s.base_branch
 	FROM work_items w JOIN snapshots s ON s.work_item_id = w.id
 	WHERE %s ORDER BY w.id, s.seq DESC`
 
 func scanStored(row pgx.CollectableRow) (st stored, err error) {
 	i := &st.item
-	err = row.Scan(&st.id, &st.seq, &i.Number, &i.IsPR, &i.State, &i.Title, &i.Body, &i.HeadSHA, &i.BaseBranch)
+	err = row.Scan(&st.id, &st.seq, &i.Number, &i.IsPR, &i.State, &i.Title, &i.Body, &i.Author, &i.HeadSHA, &i.BaseBranch)
 	return st, err
 }
 
@@ -192,17 +192,23 @@ func current(ctx context.Context, tx pgx.Tx, repoID int64, p Poll) (map[int]stor
 	return known, nil
 }
 
-// SaveItem stores what a refresh read and reports if the content changed. A head SHA or base branch that was not
-// known before is stored too, but it is not a change.
+// Change says what is new in an item.
+type Change struct {
+	Any  bool
+	Text bool // The text of an issue is new or edited.
+}
+
+// SaveItem stores what a refresh read and reports what changed. Something that was not known before is stored too,
+// but it is not a change.
 // It must run inside Finish, so that only the current worker can save.
-func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) (changed bool, err error) {
+func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) (Change, error) {
 	rows, err := tx.Query(ctx, fmt.Sprintf(selectCurrent, "w.id = $1"), workItemID)
 	if err != nil {
-		return false, err
+		return Change{}, err
 	}
 	old, err := pgx.CollectExactlyOneRow(rows, scanStored)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return false, err
+		return Change{}, err
 	}
 	if err == nil && it.State == domain.Gone {
 		// Keep what the item was. Only its state is new.
@@ -211,16 +217,19 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 		it = was
 	}
 	if err == nil && old.item == it {
-		return false, nil
+		return Change{}, nil
 	}
-	return old.seq == 0 || !old.item.Same(it), insertSnapshot(ctx, tx, workItemID, old.seq+1, it)
+	c := Change{Any: old.seq == 0 || !old.item.Same(it)}
+	c.Text = !it.IsPR && (old.seq == 0 ||
+		domain.IssueText(old.item.Title, old.item.Body) != domain.IssueText(it.Title, it.Body))
+	return c, insertSnapshot(ctx, tx, workItemID, old.seq+1, it)
 }
 
 func insertSnapshot(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, it domain.Item) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, head_sha, base_branch)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		workItemID, seq, it.IsPR, it.State, it.Title, it.Body, it.HeadSHA, it.BaseBranch)
+		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, author, head_sha, base_branch)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		workItemID, seq, it.IsPR, it.State, it.Title, it.Body, it.Author, it.HeadSHA, it.BaseBranch)
 	if err != nil {
 		return fmt.Errorf("save a snapshot of item %d: %w", it.Number, err)
 	}

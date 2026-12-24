@@ -19,6 +19,7 @@ const (
 	Check   Kind = "check"   // look at the comment again some time after a write
 
 	RunCommands Kind = "command" // run the waiting commands of the item
+	Draft       Kind = "draft"   // read the clauses out of an issue
 )
 
 // Lease is how long a worker owns a job. After that, another worker may take it.
@@ -69,6 +70,16 @@ func RequestLater(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind, w
 		UPDATE jobs SET run_after = now() + $3 WHERE work_item_id = $1 AND kind = $2 AND state = 'pending'`,
 		workItemID, kind, wait)
 	return err
+}
+
+// Repeat asks for the same work again after a wait. If there is a newer request already, it changes nothing, so
+// the newer one does not have to wait. It must run inside Finish.
+func Repeat(ctx context.Context, tx pgx.Tx, j *Job, wait time.Duration) error {
+	var done bool
+	if err := tx.QueryRow(ctx, `SELECT state = 'done' FROM jobs WHERE id = $1`, j.ID).Scan(&done); err != nil || !done {
+		return err
+	}
+	return RequestLater(ctx, tx, j.WorkItemID, j.Kind, wait)
 }
 
 // RequestUnlessFailed asks for work, but does not give a failed job a new start.

@@ -29,6 +29,9 @@ const Repo = "Owner/Repo"
 // DefaultBranch is the default branch of the fake.
 const DefaultBranch = "main"
 
+// Author is the person who opens everything in the fake.
+const Author = "author"
+
 // AppID is the App that the fake accepts.
 const AppID = "42"
 
@@ -102,7 +105,7 @@ func (s *Server) Open(title string, isPR bool) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.next++
-	it := &item{Item: domain.Item{Number: s.next, IsPR: isPR, State: domain.Open, Title: title}}
+	it := &item{Item: domain.Item{Number: s.next, IsPR: isPR, State: domain.Open, Title: title, Author: Author}}
 	if isPR {
 		it.Head = domain.Head{HeadSHA: sha(), BaseBranch: DefaultBranch}
 	}
@@ -501,7 +504,7 @@ func page[T any](w http.ResponseWriter, r *http.Request, base string, list []T, 
 }
 
 func issue(it *item) any {
-	m := map[string]any{"number": it.Number, "title": it.Title, "body": it.Body, "state": "closed"}
+	m := map[string]any{"number": it.Number, "title": it.Title, "body": it.Body, "state": "closed", "user": map[string]any{"login": it.Author}}
 	if it.Body == "" {
 		m["body"] = nil
 	}

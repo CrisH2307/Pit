@@ -17,6 +17,7 @@ type issue struct {
 	Number      int
 	State       string
 	Title, Body string
+	User        struct{ Login string }
 	PullRequest *struct {
 		MergedAt *time.Time `json:"merged_at"`
 	} `json:"pull_request"`
@@ -25,7 +26,7 @@ type issue struct {
 func (i issue) item() domain.Item {
 	it := domain.Item{
 		Number: i.Number, IsPR: i.PullRequest != nil, State: domain.State(i.State),
-		Title: clean(i.Title), Body: clean(i.Body),
+		Title: clean(i.Title), Body: clean(i.Body), Author: i.User.Login,
 	}
 	if it.IsPR && i.PullRequest.MergedAt != nil {
 		it.State = domain.Merged
