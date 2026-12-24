@@ -28,8 +28,12 @@ func settings(t *testing.T) map[string]string {
 	if err := os.WriteFile(key, githubtest.Key(), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	rules := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(rules, []byte(`{"approvers": ["maintainer"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return map[string]string{
-		"DATABASE_URL": testdb.URL(t), "PIT_APP_ID": githubtest.AppID, "PIT_PRIVATE_KEY_FILE": key,
+		"DATABASE_URL": testdb.URL(t), "PIT_APP_ID": githubtest.AppID, "PIT_PRIVATE_KEY_FILE": key, "PIT_POLICY_FILE": rules,
 		"PIT_REPO": githubtest.Repo, "PIT_GITHUB_API": githubtest.New(t).URL,
 	}
 }
@@ -104,6 +108,18 @@ func TestRunRejectsBadSettings(t *testing.T) {
 				t.Fatalf("run() = %v, want an error that names %s", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestRunNeedsACorrectPolicyFile(t *testing.T) {
+	vars := settings(t)
+	if err := os.WriteFile(vars["PIT_POLICY_FILE"], []byte(`{"approvers": []}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := run(ctx, env(vars), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "PIT_POLICY_FILE: approvers") {
+		t.Fatalf("run() = %v, want an error about the policy file", err)
 	}
 }
 

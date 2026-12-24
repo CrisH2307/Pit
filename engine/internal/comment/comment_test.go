@@ -121,7 +121,7 @@ func (p *pit) mustHaveOne(number int) githubtest.Comment {
 	if err != nil {
 		p.Fatal(err)
 	}
-	if want := comment.Text(snap); own[0].Body != want {
+	if want := comment.Text(snap, ""); own[0].Body != want {
 		p.Fatalf("the comment is not current\n got %q\nwant %q", own[0].Body, want)
 	}
 	return own[0]
