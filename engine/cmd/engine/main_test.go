@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/CrisH2307/Pit/engine/internal/github/githubtest"
 	"github.com/CrisH2307/Pit/engine/internal/testdb"
 )
 
@@ -15,14 +19,29 @@ func env(vars map[string]string) func(string) string {
 	return func(key string) string { return vars[key] }
 }
 
+// settings returns a complete set of settings with a fake GitHub.
+func settings(t *testing.T) map[string]string {
+	key := filepath.Join(t.TempDir(), "key.pem")
+	if err := os.WriteFile(key, githubtest.Key(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{
+		"DATABASE_URL": testdb.URL(t), "PIT_APP_ID": githubtest.AppID, "PIT_PRIVATE_KEY_FILE": key,
+		"PIT_REPO": githubtest.Repo, "PIT_GITHUB_API": githubtest.New(t).URL,
+	}
+}
+
 // stopAt collects the logs and cancels the run when a text appears.
 type stopAt struct {
+	mu sync.Mutex
 	bytes.Buffer
 	text   string
 	cancel context.CancelFunc
 }
 
 func (s *stopAt) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if strings.Contains(string(p), s.text) {
 		s.cancel()
 	}
@@ -30,11 +49,12 @@ func (s *stopAt) Write(p []byte) (int, error) {
 }
 
 func TestRunStopsWhenCancelled(t *testing.T) {
-	url := testdb.URL(t)
+	vars := settings(t)
+	vars["PIT_WEBHOOK_SECRET"], vars["PIT_WEBHOOK_ADDR"] = "webhook test", "127.0.0.1:0"
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	logs := &stopAt{text: "engine started", cancel: cancel}
-	if err := run(ctx, env(map[string]string{"DATABASE_URL": url}), logs); err != nil {
+	if err := run(ctx, env(vars), logs); err != nil {
 		t.Fatalf("run() = %v, want nil", err)
 	}
 	if got := logs.String(); !strings.Contains(got, "engine stopped") {
@@ -43,12 +63,13 @@ func TestRunStopsWhenCancelled(t *testing.T) {
 }
 
 func TestRunUsesLogLevel(t *testing.T) {
-	url := testdb.URL(t)
+	vars := settings(t)
+	vars["PIT_LOG_LEVEL"] = "error"
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	time.AfterFunc(time.Second, cancel)
 	var logs bytes.Buffer
-	if err := run(ctx, env(map[string]string{"DATABASE_URL": url, "PIT_LOG_LEVEL": "error"}), &logs); err != nil {
+	if err := run(ctx, env(vars), &logs); err != nil {
 		t.Fatal(err)
 	}
 	if logs.Len() != 0 {
@@ -75,10 +96,21 @@ func TestRunRejectsBadSettings(t *testing.T) {
 	}
 }
 
+func TestRunStopsIfTheWebhookServerCannotStart(t *testing.T) {
+	vars := settings(t)
+	vars["PIT_WEBHOOK_SECRET"], vars["PIT_WEBHOOK_ADDR"] = "webhook test", "not an address"
+	err := run(t.Context(), env(vars), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "webhook server") {
+		t.Fatalf("run() = %v, want an error about the webhook server", err)
+	}
+}
+
 func TestRunDoesNotShowThePassword(t *testing.T) {
 	hidden := "visibletext"
 	address := url.URL{Scheme: "postgres", User: url.UserPassword("pit", hidden), Host: "127.0.0.1:1", Path: "/pit"}
-	err := run(t.Context(), env(map[string]string{"DATABASE_URL": address.String()}), &bytes.Buffer{})
+	vars := settings(t)
+	vars["DATABASE_URL"] = address.String()
+	err := run(t.Context(), env(vars), &bytes.Buffer{})
 	if err == nil || strings.Contains(err.Error(), hidden) {
 		t.Fatalf("run() = %v, want an error without the password", err)
 	}
