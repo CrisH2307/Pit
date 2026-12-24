@@ -34,7 +34,7 @@ func (s *Store) request(t *testing.T, item int64, kind Kind) {
 
 func (s *Store) claim(t *testing.T) *Job {
 	t.Helper()
-	j, err := s.Claim(t.Context())
+	j, err := s.Claim(t.Context(), Refresh, Comment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +267,14 @@ func TestPostponeIsNotAFailure(t *testing.T) {
 
 // Many workers and requests at once, with lost leases. No request may be lost, and two workers may never
 // save for the same claim.
+func TestClaimOnlyTakesTheGivenKinds(t *testing.T) {
+	s := open(t)
+	s.request(t, s.item(t, 1), Comment)
+	if j, err := s.Claim(t.Context(), Refresh); j != nil || err != nil {
+		t.Fatalf("Claim() = %v, %v, want no job", j, err)
+	}
+}
+
 func TestManyWorkers(t *testing.T) {
 	s := open(t)
 	const items, requests, workers = 5, 200, 8
@@ -290,7 +298,7 @@ func TestManyWorkers(t *testing.T) {
 	for range workers {
 		working.Go(func() {
 			for {
-				j, err := s.Claim(ctx)
+				j, err := s.Claim(ctx, Refresh, Comment)
 				if err != nil {
 					t.Error(err)
 					return

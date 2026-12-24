@@ -55,9 +55,9 @@ func Request(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind) error 
 	return nil
 }
 
-// Claim takes the job that has waited longest. It returns nil if there is nothing to do.
+// Claim takes the job of the given kinds that has waited longest. It returns nil if there is nothing to do.
 // All times come from the database, so a wrong clock on this computer does no harm.
-func (s *Store) Claim(ctx context.Context) (*Job, error) {
+func (s *Store) Claim(ctx context.Context, kinds ...Kind) (*Job, error) {
 	// An expired lease counts as a failed attempt. Otherwise a job that crashes the engine would run forever.
 	if _, err := s.pool.Exec(ctx, `
 		UPDATE jobs SET state = 'failed', lease_until = NULL, attempts = attempts + 1,
@@ -72,8 +72,8 @@ func (s *Store) Claim(ctx context.Context) (*Job, error) {
 	err := s.pool.QueryRow(ctx, `
 		WITH next AS (
 			SELECT id FROM jobs
-			WHERE (state = 'pending' AND run_after <= now())
-			   OR (state = 'running' AND lease_until < now())
+			WHERE kind = ANY($2)
+			  AND (state = 'pending' AND run_after <= now() OR state = 'running' AND lease_until < now())
 			ORDER BY requested_at, id
 			LIMIT 1
 			FOR UPDATE SKIP LOCKED)
@@ -84,7 +84,7 @@ func (s *Store) Claim(ctx context.Context) (*Job, error) {
 			claimed_rev = wanted_rev,
 			lease_until = now() + $1
 		FROM next WHERE jobs.id = next.id
-		RETURNING jobs.id, work_item_id, kind, token, attempts`, Lease).
+		RETURNING jobs.id, work_item_id, kind, token, attempts`, Lease, kinds).
 		Scan(&j.ID, &j.WorkItemID, &j.Kind, &j.Token, &j.Attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
