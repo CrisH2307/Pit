@@ -115,7 +115,7 @@ func pull(v View) string {
 	}
 	why := "it was merged into another branch than the target branch"
 	if v.Links[0].Landed {
-		why = "nobody had approved the current text before the merge"
+		why = "the current text of the issue had no approval at the merge, or the text changed around that time"
 	}
 	return text + "\n\nThis pull request did not activate everything, because " + why +
 		". For something that exists now, an approver can add the word `baseline` to the approve command on the issue."
