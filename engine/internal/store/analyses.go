@@ -66,7 +66,7 @@ func (s *Store) ReserveCall(ctx context.Context, c Call, monthly int64) (r Reser
 		}
 		if calls >= callsPerInput {
 			switch r.Reason = last; {
-			case running: // for another issue with the same text
+			case running: // an earlier call for the same text, perhaps of another issue
 				r.Reason, r.Again = "the analysis of this text is still running", time.Minute
 			case last == "":
 				r.Reason = "Pit stopped during the analysis"
