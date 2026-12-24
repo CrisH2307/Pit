@@ -50,10 +50,10 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		if snap.IsPR || snap.State == domain.Gone {
 			return func(pgx.Tx) error { return nil }, nil
 		}
-		text := domain.IssueText(snap.Title, snap.Body)
+		text := domain.IssueText(snap.Title, snap.HTML)
 		r := store.Requirement{TextHash: domain.Hash(text)}
 		var answer ai.Answer
-		if own := domain.OwnClauses(snap.Body); len(own) > 0 {
+		if own := domain.OwnClauses(snap.HTML); len(own) > 0 {
 			r.Clauses, r.Reason = own, tooBig(own)
 		} else if utf8.RuneCountInString(text) > domain.MaxTextLength {
 			r.Reason = fmt.Sprintf("the text is longer than %d characters. Split the issue", domain.MaxTextLength)
@@ -84,12 +84,12 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		}
 		r.Again = answer.Again > 0
 		return func(tx pgx.Tx) error {
-			if r.Again {
+			if r.Again && snap.State == domain.Open { // Opening it again starts a new draft.
 				if err := store.Repeat(ctx, tx, j, answer.Again); err != nil {
 					return err
 				}
 			}
-			if err := store.SaveRequirement(ctx, tx, j.WorkItemID, r); err != nil {
+			if isNew, err := store.SaveRequirement(ctx, tx, j.WorkItemID, r); err != nil || !isNew {
 				return err
 			}
 			return store.Request(ctx, tx, j.WorkItemID, store.Comment)

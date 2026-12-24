@@ -57,8 +57,8 @@ func issue(v View) string {
 	r := v.Requirement
 	switch {
 	case !v.Drafting:
-		return "**Pit** has not read this issue, because its text is older than Pit. It reads the issue after the next edit."
-	case r == nil || r.TextHash != domain.Hash(domain.IssueText(v.Title, v.Body)):
+		return "**Pit** has not read this issue yet, because its text did not change since the first start. It reads the issue after the next edit."
+	case r == nil || r.TextHash != domain.Hash(domain.IssueText(v.Title, v.HTML)):
 		return "**Pit: Rechecking.** The text is new or has changed."
 	case r.Reason != "" && r.Again:
 		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again later.\n\n%s", r.Reason, byHand)

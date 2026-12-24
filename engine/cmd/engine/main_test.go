@@ -247,6 +247,10 @@ func TestRunDraftsWithTheAI(t *testing.T) {
 	if !shows("#1.1  It works.")() || !shows("1 of 5 specified")() {
 		t.Fatalf("comments: %+v", fake.Comments(number))
 	}
+	var byApprover bool
+	if err := sql.QueryRow(t.Context(), `SELECT bool_or(by_approver) FROM analyses`).Scan(&byApprover); err != nil || byApprover {
+		t.Fatalf("the author of the issue counts as an approver: %v, %v", byApprover, err)
+	}
 }
 
 func TestRunStopsIfTheWebhookServerCannotStart(t *testing.T) {

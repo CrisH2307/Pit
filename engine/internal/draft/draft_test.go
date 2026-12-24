@@ -15,6 +15,7 @@ import (
 
 	"github.com/CrisH2307/Pit/engine/internal/ai"
 	"github.com/CrisH2307/Pit/engine/internal/domain"
+	"github.com/CrisH2307/Pit/engine/internal/github/githubtest"
 	"github.com/CrisH2307/Pit/engine/internal/jobs"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 	"github.com/CrisH2307/Pit/engine/internal/testdb"
@@ -120,7 +121,7 @@ func (p *pit) exec(sql string) {
 // edit saves a text the way a refresh does.
 func (p *pit) edit(it domain.Item) {
 	p.Helper()
-	it.Number, it.State = 12, domain.Open
+	it.Number, it.State, it.HTML = 12, domain.Open, githubtest.HTML(it.Body)
 	err := pgx.BeginFunc(p.Context(), p.sql, func(tx pgx.Tx) error {
 		if _, err := store.SaveItem(p.Context(), tx, 1, it); err != nil {
 			return err
