@@ -4,6 +4,7 @@ package approval
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -14,11 +15,12 @@ import (
 )
 
 // Commands is what an approver can write.
-var Commands = map[string]command.Func{"approve": approve, "retire": retire}
+var Commands = map[string]command.Func{"approve": approve, "retire": retire, "dismiss": dismiss}
 
 const (
 	approveForm = "Write `/pit approve <code>` with the code from this comment. Add `baseline` for something that already exists."
 	retireForm  = "Write `/pit retire #12.2 <reason>` with the number of an active clause."
+	dismissForm = "Write `/pit dismiss W4 <reason>` with the number of a warning."
 	maxReason   = 500
 )
 
@@ -128,4 +130,27 @@ func retire(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
 		return fmt.Sprintf("Nothing was retired, because %s is not an active clause.", ref), nil
 	}
 	return fmt.Sprintf("Clause %s is retired.", ref), nil
+}
+
+func dismiss(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+	name, reason, _ := strings.Cut(c.Args, " ")
+	digits, ok := strings.CutPrefix(strings.ToUpper(name), "W")
+	number, err := strconv.ParseUint(digits, 10, 31)
+	if !ok || err != nil || reason == "" {
+		return "Nothing was dismissed. " + dismissForm, nil
+	}
+	if len(reason) > maxReason {
+		return fmt.Sprintf("Nothing was dismissed, because the reason is longer than %d bytes.", maxReason), nil
+	}
+	if err := store.LockClauses(ctx, tx); err != nil {
+		return "", err
+	}
+	found, err := store.Dismiss(ctx, tx, c.WorkItemID, int64(number), c.Actor, reason)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return fmt.Sprintf("Nothing was dismissed, because W%d is not an open warning.", number), nil
+	}
+	return fmt.Sprintf("Warning W%d is dismissed.", number), nil
 }
