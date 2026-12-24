@@ -1,6 +1,8 @@
 // Package domain holds pure rules. It has no database, network or clock.
 package domain
 
+import "time"
+
 // State is where an issue or pull request is in its life.
 type State string
 
@@ -21,6 +23,7 @@ type Item struct {
 	HTML   string // the text as GitHub shows it. Only a read of one item has it, not a list.
 	Author string // Empty when it is not known.
 	Head
+	MergedAt time.Time // Zero if it was not merged. A snapshot does not have it, but its links do.
 }
 
 // Head is the part of a pull request that some lists of GitHub leave out. It is empty for issues.
@@ -39,6 +42,7 @@ func (a Item) Same(b Item) bool {
 		a.BaseBranch, b.BaseBranch = "", ""
 	}
 	a.Author, b.Author = "", ""
-	a.HTML, b.HTML = "", "" // It comes from the body.
+	a.MergedAt, b.MergedAt = time.Time{}, time.Time{} // The state says the same.
+	a.HTML, b.HTML = "", ""                           // It comes from the body.
 	return a == b
 }

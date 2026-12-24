@@ -72,6 +72,10 @@ func TestItem(t *testing.T) {
 	}
 	want := fake.Items()[1]
 	want.Body, want.HTML = "text", "<p>text</p>\n" // Postgres cannot store the zero character.
+	if got.MergedAt.IsZero() {
+		t.Fatal("the time of the merge is missing")
+	}
+	got.MergedAt = want.MergedAt
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
