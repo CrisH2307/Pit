@@ -9,11 +9,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Call describes one planned call to the AI. The first three fields say what is asked. The same question is not
-// paid twice.
+// Call describes one planned call to the AI. The first three fields say what is asked and how. The same question
+// is not paid twice. After a change of the settings it is a new question.
 type Call struct {
-	Model, PromptVersion, InputHash string
+	Settings, PromptVersion, InputHash string
 
+	Model      string
 	WorkItemID int64
 	ByApprover bool  // An approver wrote the text.
 	Cost       int64 // the highest possible cost, in millionths of a US dollar
@@ -46,22 +47,28 @@ func (s *Store) ReserveCall(ctx context.Context, c Call, monthly int64) (r Reser
 		}
 		err := tx.QueryRow(ctx, `
 			SELECT output FROM analyses
-			WHERE input_hash = $1 AND model = $2 AND prompt_version = $3 AND state = 'done' LIMIT 1`,
-			c.InputHash, c.Model, c.PromptVersion).Scan(&r.Output)
+			WHERE input_hash = $1 AND settings = $2 AND prompt_version = $3 AND state = 'done' LIMIT 1`,
+			c.InputHash, c.Settings, c.PromptVersion).Scan(&r.Output)
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 
 		var calls int
 		var last string
+		var running bool
 		if err := tx.QueryRow(ctx, `
-			SELECT count(*), coalesce((array_agg(reason ORDER BY id DESC))[1], '') FROM analyses
-			WHERE input_hash = $1 AND model = $2 AND prompt_version = $3 AND state <> 'refused'`,
-			c.InputHash, c.Model, c.PromptVersion).Scan(&calls, &last); err != nil {
+			SELECT count(*), coalesce((array_agg(reason ORDER BY id DESC))[1], ''),
+				coalesce(bool_or(state = 'running' AND created_at > now() - interval '2 minutes'), false)
+			FROM analyses
+			WHERE input_hash = $1 AND settings = $2 AND prompt_version = $3 AND state <> 'refused'`,
+			c.InputHash, c.Settings, c.PromptVersion).Scan(&calls, &last, &running); err != nil {
 			return err
 		}
 		if calls >= callsPerInput {
-			if r.Reason = last; last == "" {
+			switch r.Reason = last; {
+			case running: // for another issue with the same text
+				r.Reason, r.Again = "the analysis of this text is still running", time.Minute
+			case last == "":
 				r.Reason = "Pit stopped during the analysis"
 			}
 			return nil
@@ -103,9 +110,9 @@ func (s *Store) ReserveCall(ctx context.Context, c Call, monthly int64) (r Reser
 		default:
 			r.Again = 0
 			return tx.QueryRow(ctx, `
-				INSERT INTO analyses (work_item_id, model, prompt_version, input_hash, by_approver, reserved)
-				VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-				c.WorkItemID, c.Model, c.PromptVersion, c.InputHash, c.ByApprover, c.Cost).Scan(&r.ID)
+				INSERT INTO analyses (work_item_id, settings, model, prompt_version, input_hash, by_approver, reserved)
+				VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+				c.WorkItemID, c.Settings, c.Model, c.PromptVersion, c.InputHash, c.ByApprover, c.Cost).Scan(&r.ID)
 		}
 		return nil
 	})

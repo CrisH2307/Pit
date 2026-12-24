@@ -221,7 +221,7 @@ Cost controls:
 - The policy file lists the allowed models. Each entry has the name to request, the names accepted in the answer, and the input and output price. Providers often answer with a longer or dated name, and the price is needed for the budget. Always name a model, never use automatic routing.
 - Read which model really answered, from the `X-Routed-Via` header or the `model` field. Store it with the result. An answer from a model that is not allowed, or from an unknown one, is `not_run`, never "no conflict".
 - After 45 seconds or an error, try one other allowed model, then record `not_run`. Until there is a second model, Pit tries the same one again.
-- A call that the server refused (it is off, busy, or does not accept the key) costs nothing and does not count.
+- A call that the server refused (it is off, busy, or does not accept the key or the address) costs nothing and does not count. An error about the text itself does count. After a change of the model settings, every text is a new question.
 - The budget stops at 5 US dollars per month unless the user changes it.
 - A model is allowed only after it was tested on the labeled issues in section 13, counting missed conflicts and false warnings.
 - Free routers such as FreeLLMAPI are for development only. They can switch to a weaker model when a daily limit is reached, and their free tiers are not meant for production.
@@ -309,7 +309,7 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `checks` | clause, version, steps, assertions, source |
 | `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
 | `runs`, `check_results` | SHA, tree, image, suite version, result, log location, seconds |
-| `analyses` | one row per AI call: item, model, prompt version, input hash, state, reserved and real cost, model that answered, output or reason. It is also the cache and the budget |
+| `analyses` | one row per AI call: item, model and its settings, prompt version, input hash, state, reserved and real cost, model that answered, output or reason. It is also the cache and the budget |
 | `scores`, `pair_findings` | input hash, output, reasons |
 | `warnings` | both clause revisions, quotes, state, resolved by, reason |
 | `notifications` | event ID, channel, state, attempts, sent time |

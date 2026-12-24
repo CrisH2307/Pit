@@ -3,6 +3,7 @@
 CREATE TABLE analyses (
     id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     work_item_id   bigint NOT NULL REFERENCES work_items,
+    settings       text NOT NULL, -- a hash of the model, its allowed names and its limits in the policy file
     model          text NOT NULL, -- the name that Pit asked for
     prompt_version text NOT NULL,
     input_hash     text NOT NULL,
