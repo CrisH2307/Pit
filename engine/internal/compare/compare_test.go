@@ -348,16 +348,24 @@ func TestWarningsDoNotDisappearByChance(t *testing.T) {
 	p.shows(two, "**W1** was open on an earlier text, and was not found again. Check it before you approve.\n\n```\nEarlier text: "+remove+"\n#1.1: "+keep+"\n```")
 	p.hides(two, "Warning W1")
 
-	// It finds it after the next edit. The number stays.
+	// It finds it after the next edit. That is a new warning, because its words are new.
 	p.ai.blind = false
 	p.rewrite(two, "", "Users may delete all")
-	p.shows(two, warn, "Users may delete all\n#1.1")
+	p.shows(two, "Warning W2", "Users may delete all\n#1.1")
+	p.hides(two, "earlier text", "W1")
+
+	// The earlier words come back with their number.
+	p.rewrite(two, "", remove)
+	p.shows(two, warn)
 	p.hides(two, "earlier text", "W2")
+	p.rewrite(two, "", "Users may delete all")
+	p.shows(two, "Warning W2")
+	p.hides(two, "earlier text", "W1")
 
 	// While the AI is off, the old warning stays visible.
 	p.ai.answer = &ai.Answer{Reason: "the AI is off", Again: time.Hour}
 	p.rewrite(two, "", "Users may delete a lot")
-	p.shows(two, "**W1** was open on an earlier text. Check it", "Not compared")
+	p.shows(two, "**W2** was open on an earlier text. Check it", "Not compared")
 	p.hides(two, "not found again")
 
 	// An approver accepts the text.
@@ -366,13 +374,13 @@ func TestWarningsDoNotDisappearByChance(t *testing.T) {
 	p.work()
 	p.shows(two, "not found again")
 	p.approve(two, "")
-	p.hides(two, "W1")
+	p.hides(two, "W2")
 	p.rewrite(two, "", "Another text")
-	p.hides(two, "W1")
+	p.hides(two, "W2")
 
 	// The words that had the warning are back.
 	p.rewrite(two, "", "Users may delete all")
-	p.shows(two, warn)
+	p.shows(two, "Warning W2")
 }
 
 func TestDecoyDoesNotHideAClash(t *testing.T) {

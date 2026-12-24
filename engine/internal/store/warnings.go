@@ -119,11 +119,26 @@ func saveWarning(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requiremen
 	if err := tx.QueryRow(ctx, `SELECT work_item_id FROM requirements WHERE id = $1`, c.Old.RequirementID).Scan(&two.item); err != nil {
 		return err
 	}
-	mine := "one"
+	mine, other := "one", "two"
 	if one.item > two.item {
-		one, two, mine = two, one, "two"
+		one, two, mine, other = two, one, "two", "one"
 	}
-	args := []any{one.item, one.text, one.quote, two.item, two.text, two.quote, storable(c.Why)}
+	// If only one clause of this issue was changed since an earlier warning, this is the same clash in other words. Its
+	// warning takes the place of the earlier one. In other cases both stay. Otherwise a new clause could hide the clash of an old one.
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`
+		UPDATE warnings SET closed_at = now()
+		WHERE id = (
+			SELECT min(w.id) FROM warnings w
+			CROSS JOIN LATERAL (
+				SELECT ARRAY(SELECT text FROM clauses WHERE requirement_id = r.id) AS texts FROM requirements r
+				WHERE work_item_id = %[1]s_item AND EXISTS (SELECT FROM clauses WHERE requirement_id = r.id AND text = %[1]s_text)
+				ORDER BY revision DESC LIMIT 1) old
+			WHERE one_item = $1 AND two_item = $2 AND closed_at IS NULL AND %[2]s_text = $3 AND %[1]s_text <> ALL($4)
+				AND 1 = (SELECT count(*) FROM unnest(old.texts) t WHERE t <> ALL($4))
+				AND 1 = (SELECT count(*) FROM unnest($4::text[]) t WHERE t <> ALL(old.texts)))`, mine, other),
+		one.item, two.item, c.Old.Text, r.Clauses); err != nil {
+		return err
+	}
 	// The same words had this warning before.
 	tag, err := tx.Exec(ctx, `
 		UPDATE warnings SET closed_at = NULL WHERE one_item = $1 AND one_text = $2 AND two_item = $3 AND two_text = $4`,
@@ -131,26 +146,10 @@ func saveWarning(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requiremen
 	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}
-	// If only one clause of this issue was changed since the warning, it is the same clash in new words, and the warning
-	// keeps its number. In other cases both stay. Otherwise a new clause could hide the clash of an old one.
-	tag, err = tx.Exec(ctx, fmt.Sprintf(`
-		UPDATE warnings SET one_text = $2, one_quote = $3, two_text = $5, two_quote = $6, why = $7
-		WHERE id = (
-			SELECT min(w.id) FROM warnings w
-			CROSS JOIN LATERAL (
-				SELECT ARRAY(SELECT text FROM clauses WHERE requirement_id = r.id) AS texts FROM requirements r
-				WHERE work_item_id = %[1]s_item AND EXISTS (SELECT FROM clauses WHERE requirement_id = r.id AND text = %[1]s_text)
-				ORDER BY revision DESC LIMIT 1) old
-			WHERE one_item = $1 AND two_item = $4 AND closed_at IS NULL AND %[2]s AND %[1]s_text <> ALL($8)
-				AND 1 = (SELECT count(*) FROM unnest(old.texts) t WHERE t <> ALL($8))
-				AND 1 = (SELECT count(*) FROM unnest($8::text[]) t WHERE t <> ALL(old.texts)))`,
-		mine, map[string]string{"one": "two_text = $5", "two": "one_text = $2"}[mine]), append(args, r.Clauses)...)
-	if err != nil || tag.RowsAffected() > 0 {
-		return err
-	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO warnings (one_item, one_text, one_quote, two_item, two_text, two_quote, why)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, args...)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		one.item, one.text, one.quote, two.item, two.text, two.quote, storable(c.Why))
 	return err
 }
 

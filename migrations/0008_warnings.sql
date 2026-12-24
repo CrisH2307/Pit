@@ -35,7 +35,7 @@ CREATE TABLE comparisons (
 -- A possible clash of two clauses. It belongs to their words. It is open while both are there and count, so no row
 -- changes if a clause retires or an issue is closed. The issue with the lower ID is always "one".
 CREATE TABLE warnings (
-    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, -- the 4 in W4
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, -- the 4 in W4. It always means the same two texts
     one_item   bigint NOT NULL REFERENCES work_items,
     one_text   text NOT NULL,
     one_quote  text NOT NULL,
@@ -44,7 +44,7 @@ CREATE TABLE warnings (
     two_quote  text NOT NULL,
     why        text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    closed_at  timestamptz, -- an approver accepted a later text of an issue, in which one of the clauses is missing
+    closed_at  timestamptz, -- an approver accepted a later text without one of the clauses, or a warning about its new words took its place
     CHECK (one_item < two_item)
 );
 
