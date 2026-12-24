@@ -3,11 +3,9 @@
 package policy
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"os"
@@ -47,13 +45,10 @@ func Load(path string) (*Policy, error) {
 		return nil, err
 	}
 	var p Policy
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
+	// Version 2 of the package also refuses a name that appears twice, wrong upper or lower case, and more text
+	// after the end.
+	if err := json.Unmarshal(data, &p, json.RejectUnknownMembers(true)); err != nil {
 		return nil, err
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("there is more text after the end of the rules")
 	}
 	if err := p.check(); err != nil {
 		return nil, err
@@ -66,6 +61,9 @@ func (p *Policy) IsApprover(login string) bool {
 	return slices.ContainsFunc(p.Approvers, func(a string) bool { return strings.EqualFold(a, login) })
 }
 
+// placeholder is the name in policy/example.json. Somebody could register it.
+const placeholder = "your-github-name"
+
 var githubName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func (p *Policy) check() error {
@@ -75,6 +73,9 @@ func (p *Policy) check() error {
 	for _, a := range p.Approvers {
 		if !githubName.MatchString(a) {
 			return fmt.Errorf("approvers: %q is not a GitHub name. Write it without @", a)
+		}
+		if a == placeholder {
+			return fmt.Errorf("approvers: replace %q with your own GitHub name", a)
 		}
 	}
 	if p.AI == nil {
@@ -102,7 +103,7 @@ func (a *AI) check() error {
 	}
 	m := a.Models[0]
 	switch {
-	case m.Name == "" || m.Name == "auto" || strings.HasSuffix(m.Name, "/auto"):
+	case strings.TrimSpace(m.Name) == "" || automatic.MatchString(m.Name):
 		return errors.New("models: name one model. Automatic routing is not allowed")
 	case len(m.Answers) == 0 || slices.Contains(m.Answers, ""):
 		return errors.New("models: answers must list the names that the provider may send back")
@@ -116,10 +117,12 @@ func (a *AI) check() error {
 	return nil
 }
 
-// checkAddress allows plain http only on this computer, because the AI key is sent with each request.
+var automatic = regexp.MustCompile(`(?i)(^|/)auto$`)
+
+// checkAddress allows plain http only on this computer, because the AI key goes along with each request.
 func checkAddress(address string) error {
 	u, err := url.Parse(address)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("address must look like https://example.com/v1")
 	}
 	ip := net.ParseIP(u.Hostname())

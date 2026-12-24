@@ -16,7 +16,14 @@ func load(t *testing.T, text string) (*Policy, error) {
 }
 
 func TestTheExampleIsCorrect(t *testing.T) {
-	p, err := Load("../../../policy/example.json")
+	if _, err := Load("../../../policy/example.json"); err == nil || !strings.Contains(err.Error(), "your own GitHub name") {
+		t.Fatalf("the unchanged example gives %v", err)
+	}
+	text, err := os.ReadFile("../../../policy/example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := load(t, strings.Replace(string(text), "your-github-name", "somebody", 1))
 	if err != nil || p.AI == nil || *p.AI.MonthlyBudget != 5 {
 		t.Fatalf("Load() = %+v, %v", p, err)
 	}
@@ -61,7 +68,13 @@ func TestRefusesWhatIsUnclear(t *testing.T) {
 		"at sign":            {`{"approvers": ["@a"]}`, "without @"},
 		"empty name":         {`{"approvers": [""]}`, "approvers"},
 		"typing mistake":     {`{"approvers": ["a"], "aprovers": ["b"]}`, "aprovers"},
-		"two texts":          {`{"approvers": ["a"]} {"approvers": ["b"]}`, "more text"},
+		"two texts":          {`{"approvers": ["a"]} {"approvers": ["b"]}`, "after top-level value"},
+		"approvers twice":    {`{"approvers": ["a"], "approvers": ["b"]}`, "duplicate"},
+		"ai twice":           {`{"approvers": ["a"], "ai": null, "ai": null}`, "duplicate"},
+		"wrong case":         {`{"Approvers": ["a"]}`, "Approvers"},
+		"no host":            {ai("https://:443", model), "address"},
+		"automatic, case":    {ai(ok, strings.Replace(model, `"m"`, `"AUTO"`, 1)), "Automatic"},
+		"empty model name":   {ai(ok, strings.Replace(model, `"m"`, `" "`, 1)), "name one model"},
 		"plain http":         {ai("http://example.com/v1", model), "https"},
 		"looks local":        {ai("http://localhost.example.com/v1", model), "https"},
 		"no address":         {ai("", model), "address"},
