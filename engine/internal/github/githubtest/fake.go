@@ -285,7 +285,11 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 	mux.HandleFunc("GET "+repo+"/pulls", s.signedIn(s.listPulls))
 	mux.HandleFunc("GET "+repo+"/issues/{number}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		if it := s.find(r); it != nil {
-			answer(w, 200, issue(it))
+			m := issueMap(it)
+			if r.Header.Get("Accept") == "application/vnd.github.full+json" {
+				m["body_html"] = HTML(it.Body)
+			}
+			answer(w, 200, m)
 			return
 		}
 		answer(w, 410, map[string]any{"message": "This issue was deleted"})
@@ -503,7 +507,9 @@ func page[T any](w http.ResponseWriter, r *http.Request, base string, list []T, 
 	answer(w, 200, out)
 }
 
-func issue(it *item) any {
+func issue(it *item) any { return issueMap(it) }
+
+func issueMap(it *item) map[string]any {
 	m := map[string]any{"number": it.Number, "title": it.Title, "body": it.Body, "state": "closed", "user": map[string]any{"login": it.Author}}
 	if it.Body == "" {
 		m["body"] = nil

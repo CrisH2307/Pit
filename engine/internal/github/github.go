@@ -181,6 +181,9 @@ func (c *Client) send(ctx context.Context, auth, method, path string, in, out an
 	}
 	req.Header.Set("Authorization", "Bearer "+auth)
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if special, ok := out.(interface{ accept() string }); ok {
+		req.Header.Set("Accept", special.accept())
+	}
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "pit")
 	res, err := c.http.Do(req)
