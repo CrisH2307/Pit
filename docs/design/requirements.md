@@ -4,18 +4,19 @@ Status: waiting for approval. This is the "Clause drafts, approval" row of secti
 
 ## Goal
 
-A person opens an issue. Within about two minutes, Pit's comment shows the issue as short numbered clauses and asks about what is missing. An approver accepts exactly that text with one command. When a PR for the issue is merged, its clauses become active. Early warnings, the next piece, compare new issues with the active clauses.
+A person opens an issue. Within about two minutes, Pit's comment shows the issue as short numbered clauses and asks about what is missing. An approver accepts exactly that text with one command. When a PR for the issue is merged, its clauses become active. The next piece, early warnings, compares new issues with the active clauses.
 
 ````
 Pit: DRAFT of requirement #12
 
 ```
-12.1  A user can delete their own account
-12.2  Deleting an account removes the user's personal data
+#12.1  A user can delete their own account
+#12.2  Deleting an account removes the user's personal data
+
+Question: Should invoices survive account deletion?
 ```
 
 Confidence   3 of 5 specified (missing: limits, example)
-Question     Should invoices survive account deletion?
 
 Next: an approver writes  /pit approve k7mq2x9d
 ````
@@ -26,12 +27,14 @@ Next: an approver writes  /pit approve k7mq2x9d
 |---|---|---|
 | 1 | People can write the clauses themselves. If an issue has a heading `Requirements` with a list below it, Pit takes those lines as they are and does not call the AI | Not in the spec. People can correct a bad draft, it costs nothing, and Pit is useful without an AI key |
 | 2 | The policy file is JSON | Go reads JSON without a new dependency. YAML would need one. The cost: JSON has no comments, so the README explains the file |
-| 3 | Limits for AI spending: one tenth of the monthly budget per day. People who are not approvers can use at most half of that. One issue gets at most 5 drafts per day | In a public repository, strangers can open many issues and use up the month in one hour |
-| 4 | One AI model for now. The second one, for when the first fails, comes with the model tests in the next piece | The spec asks for both. We can only choose a good second model after we test them |
+| 3 | Limits for AI spending: one tenth of the monthly budget per day. People who are not approvers can use at most half of that. One issue gets at most 5 drafts per day | In a public repository, strangers can open many issues and spend the whole monthly budget in one hour |
+| 4 | One AI model for now, before the model tests. The tests and the second model, for when the first fails, come in the next piece | The spec allows only tested models. Here the AI can only write drafts, and a person reads each one before it counts. Without this step there is nothing to test |
 | 5 | A random code replaces the hash in `/pit approve` | The spec says hash. The writer of an issue can prepare two texts with the same short hash and swap them. A random code, stored with the exact text, has no such trick |
 | 6 | When an issue has active clauses, a later edit of that issue cannot be approved. The change needs a new issue with `Supersedes: #12.2` | The spec does not say what happens here. Without this rule, an edit could replace an active clause before any code changed |
 
 No new dependency and no new GitHub permission. The AI key is a new secret on the computer that runs Pit.
+
+Small differences from the spec, which the PRs will write into it: `analyses` is also the cache, so there is no `ai_cache` table. When the budget is empty, Pit waits for the next day and then tries again by itself. A code block replaces the escaping of mentions and links.
 
 ## How it works
 
@@ -54,11 +57,11 @@ linked PR merged       -> refresh job -> active, and the superseded clauses reti
 
 **Approval**
 
-- The comment shows everything that the approval covers, also a line `Replaces 3.1: <old text>` for each clause that it supersedes.
+- The comment shows everything that the approval covers, also a line `Replaces #3.1: <old text>` for each clause that it supersedes.
 - Before Pit saves the approval, it reads the issue again and compares the full text. If it changed, the approval is refused and a new draft follows.
-- An edit after the approval makes the approval out of date. The PR comment says so. Only the current revision can become active, so the approver must approve again.
+- An edit after the approval, but before the clauses are active, makes the approval out of date. The PR comment says so. Only the current revision can become active, so the approver must approve again.
 - `/pit approve <code> baseline` makes the clauses active at once. It is for things that already exist. It is also the answer when a PR was merged before the approval. The label `baseline` alone does nothing (AC33).
-- `/pit retire 12.2 <reason>` retires an active clause. The reason is stored.
+- `/pit retire #12.2 <reason>` retires an active clause. The reason is stored.
 
 **Links and merges**
 
@@ -67,7 +70,7 @@ linked PR merged       -> refresh job -> active, and the superseded clauses reti
 - When Pit first sees that the PR was merged into the target branch, one transaction activates the approved clauses and retires the superseded ones (AC30). The link is fixed at that moment. Later edits of the PR text change nothing, and PRs merged before the first scan activate nothing.
 - The first merged PR counts for the whole issue. The README advises one issue per PR.
 - A merge into another branch activates nothing. The PR comment says so and names the `baseline` command.
-- Approval and activation lock the same row first, so they cannot miss each other.
+- If an approval and a merge happen at the same moment, one waits for the other. So the clauses always become active.
 
 **Commands**
 
@@ -108,7 +111,7 @@ Other tests: the PR text changes after the merge, two PRs for one issue, an issu
 
 ## Pull requests
 
-All four are `[DEV REVIEW]`, because they contain migrations or command permissions.
+All four are `[DEV REVIEW]`, because they contain migrations, command permissions or text from strangers.
 
 1. Policy file, target branch and reading commands: AC34. The rules of AC26 and AC28, tested with a small command.
 2. AI client with the allowed model, budget and stored results: AC25, part of AC11.
@@ -126,4 +129,4 @@ All four are `[DEV REVIEW]`, because they contain migrations or command permissi
 
 ## Not in this piece
 
-Comparing clauses, warnings, model tests, check runs, Slack and the queue.
+Comparing clauses, warnings, model tests, checks for a clause ("not checked" in the spec), check runs, Slack and the queue.
