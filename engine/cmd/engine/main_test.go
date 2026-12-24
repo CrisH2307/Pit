@@ -3,17 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -74,11 +73,11 @@ func TestRunStopsWhenCancelled(t *testing.T) {
 	}
 }
 
-// A signal ends the context in another way than cancel does.
-func TestCtrlCIsNotAnError(t *testing.T) {
-	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt)
-	defer stop()
-	logs := &stopAt{text: "engine started", cancel: func() { syscall.Kill(os.Getpid(), syscall.SIGINT) }}
+// Some versions of Go give the context a special cause when a signal ends it.
+func TestStopBySignalIsNotAnError(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	logs := &stopAt{text: "engine started", cancel: func() { cancel(errors.New("interrupt signal received")) }}
 	if err := run(ctx, env(settings(t)), logs); err != nil {
 		t.Fatalf("run() = %v, want nil", err)
 	}
