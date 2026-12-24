@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -16,15 +17,16 @@ import (
 // Store is safe for use by many goroutines.
 type Store struct {
 	pool *pgxpool.Pool
+	log  *slog.Logger
 }
 
 // Open connects to Postgres and brings the schema up to date.
-func Open(ctx context.Context, url string) (*Store, error) {
+func Open(ctx context.Context, url string, log *slog.Logger) (*Store, error) {
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, fmt.Errorf("connect to Postgres: %w", err)
 	}
-	s := &Store{pool: pool}
+	s := &Store{pool: pool, log: log}
 	if err := s.migrate(ctx, migrations.Files); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("migrate the database: %w", err)

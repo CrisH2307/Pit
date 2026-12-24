@@ -1,10 +1,13 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -254,14 +257,153 @@ func TestPostponeIsNotAFailure(t *testing.T) {
 		if err := s.Postpone(t.Context(), s.mustClaim(t), time.Hour); err != nil {
 			t.Fatal(err)
 		}
+		if n := s.number(t, `SELECT attempts FROM jobs`); n != 0 {
+			t.Fatalf("attempts = %d, want 0", n)
+		}
 		s.request(t, item, Refresh) // A new request must not cut the wait short.
 		if s.claim(t) != nil {
 			t.Fatal("the job did not wait")
 		}
 		s.mustExec(t, `UPDATE jobs SET run_after = now()`)
 	}
-	if n := s.mustClaim(t).Attempts; n != 0 {
-		t.Fatalf("attempts = %d, want 0", n)
+}
+
+// Polling asks again each minute for as long as the database differs from GitHub.
+func TestNewRequestsDoNotKeepABrokenJobAlive(t *testing.T) {
+	for name, breakJob := range map[string]func(*testing.T, *Store, *Job){
+		"error": func(t *testing.T, s *Store, j *Job) {
+			if err := s.Fail(t.Context(), j, errors.New("no")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"crash": func(t *testing.T, s *Store, j *Job) { s.endLease(t, j) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			var logs bytes.Buffer
+			s.log = slog.New(slog.NewTextHandler(&logs, nil))
+			item := s.item(t, 1)
+			s.request(t, item, Refresh)
+			for i := range MaxAttempts {
+				j := s.mustClaim(t)
+				if j.Attempts != i {
+					t.Fatalf("attempts = %d, want %d", j.Attempts, i)
+				}
+				if i < MaxAttempts-1 {
+					s.request(t, item, Refresh)
+				}
+				breakJob(t, s, j)
+				if i < MaxAttempts-1 && name == "error" && s.claim(t) != nil {
+					t.Fatal("no wait after a failure")
+				}
+				s.mustExec(t, `UPDATE jobs SET run_after = now()`)
+			}
+			if j := s.claim(t); j != nil {
+				t.Fatal("the broken job still runs")
+			}
+			if n := strings.Count(logs.String(), "job stopped"); n != 1 {
+				t.Fatalf("logged %d times, want 1: %s", n, &logs)
+			}
+			s.request(t, item, Refresh) // Something new happened, so it gets a new start.
+			if j := s.mustClaim(t); j.Attempts != 0 {
+				t.Fatalf("attempts = %d, want 0", j.Attempts)
+			}
+		})
+	}
+}
+
+func TestFinishForgetsEarlierFailures(t *testing.T) {
+	s := open(t)
+	item := s.item(t, 1)
+	s.request(t, item, Refresh)
+	if err := s.Fail(t.Context(), s.mustClaim(t), errors.New("no")); err != nil {
+		t.Fatal(err)
+	}
+	s.mustExec(t, `UPDATE jobs SET run_after = now()`)
+	if err := s.Finish(t.Context(), s.mustClaim(t), func(pgx.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.number(t, `SELECT attempts + length(last_error) FROM jobs`); n != 0 {
+		t.Fatal("the finished job still shows a failure")
+	}
+}
+
+func TestFailStoresAnyText(t *testing.T) {
+	s := open(t)
+	for i, text := range []string{"cut \xe2\x82", "zero \x00 character", strings.Repeat("é", 2000)} {
+		s.request(t, s.item(t, i+1), Refresh)
+		j := s.mustClaim(t)
+		if err := s.Fail(t.Context(), j, errors.New(text)); err != nil {
+			t.Errorf("%.20q: %v", text, err)
+		}
+		if n := s.number(t, `SELECT length(last_error) FROM jobs WHERE id = $1`, j.ID); n < 5 || n > 1000 {
+			t.Errorf("%.20q: stored %d characters", text, n)
+		}
+	}
+}
+
+func TestLease(t *testing.T) {
+	s := open(t)
+	s.request(t, s.item(t, 1), Refresh)
+	s.mustClaim(t)
+	if n := s.number(t, `SELECT extract(epoch FROM lease_until - now())::int FROM jobs`); n < 50 || n > 60 {
+		t.Fatalf("the lease is %d seconds, want 60", n)
+	}
+}
+
+func TestEachJobGoesToOneWorker(t *testing.T) {
+	s := open(t)
+	const jobs = 300
+	for n := range jobs {
+		s.request(t, s.item(t, n+1), Refresh)
+	}
+	var mu sync.Mutex
+	claims := map[int64]int{}
+	var workers sync.WaitGroup
+	for range 16 {
+		workers.Go(func() {
+			for {
+				j, err := s.Claim(t.Context())
+				if err != nil {
+					t.Error(err)
+				}
+				if j == nil {
+					return
+				}
+				mu.Lock()
+				claims[j.ID]++
+				mu.Unlock()
+			}
+		})
+	}
+	workers.Wait()
+	for id, n := range claims {
+		if n != 1 {
+			t.Fatalf("job %d was given out %d times", id, n)
+		}
+	}
+	if len(claims) != jobs {
+		t.Fatalf("gave out %d jobs, want %d", len(claims), jobs)
+	}
+}
+
+func TestClaimSkipsALockedJob(t *testing.T) {
+	s := open(t)
+	s.request(t, s.item(t, 1), Refresh)
+	second := s.item(t, 2)
+	s.request(t, second, Refresh)
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM jobs ORDER BY requested_at, id LIMIT 1 FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if j, err := s.Claim(ctx); err != nil || j == nil || j.WorkItemID != second {
+		t.Fatalf("Claim() = %+v, %v, want the second item without a wait", j, err)
 	}
 }
 

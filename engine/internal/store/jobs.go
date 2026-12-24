@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,12 +40,13 @@ type Job struct {
 // It runs in the caller's transaction, so the request is saved together with its reason.
 func Request(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind) error {
 	// A pending job keeps its place in the queue and its start time, because it may be waiting for a rate limit.
+	// It also keeps its failures. Otherwise a poll every minute would keep a broken job alive forever.
 	// A running job stays with its worker. Finish then sees that wanted_rev has grown.
 	_, err := tx.Exec(ctx, `
 		INSERT INTO jobs (work_item_id, kind) VALUES ($1, $2)
 		ON CONFLICT (work_item_id, kind) DO UPDATE SET
 			wanted_rev   = jobs.wanted_rev + 1,
-			attempts     = 0,
+			attempts     = CASE WHEN jobs.state = 'failed' THEN 0 ELSE jobs.attempts END,
 			state        = CASE WHEN jobs.state = 'running' THEN 'running' ELSE 'pending' END,
 			requested_at = CASE WHEN jobs.state = 'pending' THEN jobs.requested_at ELSE now() END,
 			run_after    = CASE WHEN jobs.state = 'pending' THEN jobs.run_after ELSE now() END`,
@@ -59,17 +61,26 @@ func Request(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind) error 
 // All times come from the database, so a wrong clock on this computer does no harm.
 func (s *Store) Claim(ctx context.Context) (*Job, error) {
 	// An expired lease counts as a failed attempt. Otherwise a job that crashes the engine would run forever.
-	if _, err := s.pool.Exec(ctx, `
+	rows, err := s.pool.Query(ctx, `
 		UPDATE jobs SET state = 'failed', lease_until = NULL, attempts = attempts + 1,
 			last_error = 'the worker stopped before it finished'
 		WHERE id IN (
 			SELECT id FROM jobs
 			WHERE state = 'running' AND lease_until < now() AND attempts + 1 >= $1
-			FOR UPDATE SKIP LOCKED)`, MaxAttempts); err != nil {
+			FOR UPDATE SKIP LOCKED)
+		RETURNING id`, MaxAttempts)
+	if err != nil {
 		return nil, fmt.Errorf("stop broken jobs: %w", err)
 	}
+	stopped, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("stop broken jobs: %w", err)
+	}
+	for _, id := range stopped {
+		s.log.Error("job stopped after too many crashes", "job", id)
+	}
 	var j Job
-	err := s.pool.QueryRow(ctx, `
+	err = s.pool.QueryRow(ctx, `
 		WITH next AS (
 			SELECT id FROM jobs
 			WHERE (state = 'pending' AND run_after <= now())
@@ -118,12 +129,21 @@ func (s *Store) Postpone(ctx context.Context, j *Job, wait time.Duration) error 
 
 // Fail records a failed attempt. The job runs again after a growing wait, or stops after MaxAttempts.
 func (s *Store) Fail(ctx context.Context, j *Job, cause error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		return change(ctx, tx, j, `
 			attempts = attempts + 1, last_error = $3, run_after = now() + $4,
 			state = CASE WHEN attempts + 1 >= $5 THEN 'failed' ELSE 'pending' END`,
-			cause.Error(), backoff(j.Attempts), MaxAttempts)
+			storable(cause.Error()), backoff(j.Attempts), MaxAttempts)
 	})
+	if err == nil && j.Attempts+1 >= MaxAttempts {
+		s.log.Error("job stopped after too many failures", "job", j.ID, "kind", j.Kind, "error", cause)
+	}
+	return err
+}
+
+// storable makes any text safe for Postgres, which rejects broken UTF-8 and the zero character.
+func storable(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s[:min(len(s), 1000)], "?"), "\x00", "?")
 }
 
 // RetryFailed gives every failed job a new start. The engine calls it at startup and once per hour.

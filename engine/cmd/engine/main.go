@@ -38,7 +38,10 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	if url == "" {
 		return errors.New("DATABASE_URL is not set")
 	}
-	db, err := store.Open(ctx, url)
+	db, err := store.Open(ctx, url, log)
+	if ctx.Err() != nil {
+		return nil // Pit was told to stop during the start.
+	}
 	if err != nil {
 		return err
 	}

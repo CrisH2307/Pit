@@ -42,6 +42,14 @@ func TestRunStopsWhenCancelled(t *testing.T) {
 	}
 }
 
+func TestStopDuringTheStartIsNotAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := run(ctx, env(map[string]string{"DATABASE_URL": testdb.URL(t)}), &bytes.Buffer{}); err != nil {
+		t.Fatalf("run() = %v, want nil", err)
+	}
+}
+
 func TestRunUsesLogLevel(t *testing.T) {
 	url := testdb.URL(t)
 	ctx, cancel := context.WithCancel(t.Context())
