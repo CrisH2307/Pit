@@ -4,7 +4,7 @@ Date: 2026-12-24. Status: accepted when this file is merged.
 
 ## Decision
 
-Keep the landing design in section 3.3 of `SPEC.md`. Pit builds a merge commit, tests it, and then moves `main` to that exact commit with `force=false`. Two rulesets protect `main`. v0.2 can build on this.
+Keep the landing design in section 3.3 of `SPEC.md`. Pit builds a merge commit, tests it, and then moves `main` to that exact commit with `force=false`. Two rulesets protect `main`. The tests listed at the end are still needed before v0.2 ships.
 
 ## Why we tested it
 
@@ -32,14 +32,25 @@ GitHub's documentation allows an App to bypass a ruleset, but it does not mentio
 
 ## What this means for the code
 
-1. Treat 422 "Update is not a fast forward" as "`main` moved": build a new candidate. Do not depend on the text alone. Read `main` again to decide.
-2. A PR can take several seconds to show as merged. Poll before marking it `partly_landed`.
-3. The `partly_landed` state is needed, because GitHub really leaves such a PR open.
+1. After any refusal or lost answer, read `main` before doing anything else:
+   - `main` is the candidate, or already contains it: finish the landing.
+   - `main` moved to something else: build a new candidate.
+   - `main` did not move after a refusal: pause and report. A rule or a permission refused the update, and a new candidate would only repeat it.
+   - `main` did not move after a lost answer: retry the same SHA.
+2. Merged PRs were seen as merged within 6 seconds. Mark a PR `partly_landed` only if it is still open and its head differs from the tested head. If the head is the same, keep polling for a limited time, then report an error.
+3. The `partly_landed` state is needed. GitHub left such a PR open for the 2 minutes we watched. This was one test, with an empty newer commit pushed before the landing.
 4. If the commit has no author, GitHub writes the App as the author. v0.2 must decide which author a merge commit shows.
 
 ## Not tested
 
-- A PR that changes a file in `.github/workflows`. The App has no workflows permission, so GitHub may refuse the candidate or the landing. Test this before v0.2.
-- PRs from forks, and repositories owned by an organization.
-- Two landings at the same moment, and rate limits.
-- Whether a candidate ref starts Actions later than 2 minutes after the push.
+Before v0.2:
+
+- A real `git merge --no-ff`, pushed with git to `refs/pit/candidate/<id>` and then landed. This test built its commits and its candidate ref through the API.
+- A PR that changes a file in `.github/workflows`. The App has no workflows permission, so GitHub may refuse the candidate or the landing.
+- A crash or lost answer during landing, followed by a retry of the same SHA.
+- The owner using the Merge button. Check 0 tried only `git push`.
+- PRs from forks.
+
+Before v0.4: one update that lands several PRs.
+
+Also not tested: repositories owned by an organization, deleting `main`, two landings at the same moment, rate limits, and Actions runs that start more than 2 minutes after the push.
