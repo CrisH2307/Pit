@@ -87,12 +87,7 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 		}
 	}
 	model := c.rules.Models[0]
-	body, err := json.Marshal(map[string]any{
-		"model":           model.Name,
-		"messages":        []message{{"system", q.Prompt}, {"user", q.Input}},
-		"max_tokens":      model.MaxOutputTokens,
-		"response_format": map[string]string{"type": "json_object"},
-	})
+	body, err := request(model, q)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -108,12 +103,7 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 		return Answer{r.Output, r.Reason, r.Again}, err
 	}
 
-	result, again := c.call(ctx, model, body)
-	if result.Reason == "" {
-		if q.Check(result.Output) != nil {
-			result.Output, result.Reason, again = "", "the AI answer did not have the right form", busyWait
-		}
-	}
+	result, again := c.checked(ctx, model, body, q)
 	// Save the result also if Pit is stopping, because the money is spent.
 	end, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
 	defer cancel()
@@ -127,6 +117,42 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 		return Answer{}, ctx.Err()
 	}
 	return Answer{result.Output, result.Reason, again}, nil
+}
+
+// Try asks once, without the database and the budget, and also returns the highest possible or the real cost in
+// millionths of a US dollar. It is only for tests of a model with prepared texts.
+func (c *Client) Try(ctx context.Context, q Question) (Answer, int64, error) {
+	model := c.rules.Models[0]
+	body, err := request(model, q)
+	if err != nil {
+		return Answer{}, 0, err
+	}
+	r, again := c.checked(ctx, model, body, q)
+	price := cost(model, len(body), model.MaxOutputTokens)
+	if r.Refused {
+		price = 0
+	} else if r.Cost != nil {
+		price = *r.Cost
+	}
+	return Answer{r.Output, r.Reason, again}, price, ctx.Err()
+}
+
+func request(model policy.Model, q Question) ([]byte, error) {
+	return json.Marshal(map[string]any{
+		"model":           model.Name,
+		"messages":        []message{{"system", q.Prompt}, {"user", q.Input}},
+		"max_tokens":      model.MaxOutputTokens,
+		"response_format": map[string]string{"type": "json_object"},
+	})
+}
+
+// checked sends one request and refuses an answer with the wrong form.
+func (c *Client) checked(ctx context.Context, model policy.Model, body []byte, q Question) (store.CallResult, time.Duration) {
+	r, again := c.call(ctx, model, body)
+	if r.Reason == "" && q.Check(r.Output) != nil {
+		r.Output, r.Reason, again = "", "the AI answer did not have the right form", busyWait
+	}
+	return r, again
 }
 
 // cost returns the price in millionths of a US dollar. A price of 3 dollars per million tokens is 3

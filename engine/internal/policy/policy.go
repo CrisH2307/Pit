@@ -3,6 +3,7 @@
 package policy
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -133,4 +134,16 @@ func checkAddress(address string) error {
 		return errors.New("address must start with https. Only this computer may use http")
 	}
 	return nil
+}
+
+// ReadKey returns the key for the AI server. It is empty if no file is set, because some servers need none.
+func ReadKey(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	key, err := os.ReadFile(path)
+	if err == nil && len(bytes.TrimSpace(key)) == 0 {
+		err = errors.New("the file is empty")
+	}
+	return string(key), err
 }
