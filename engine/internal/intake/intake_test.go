@@ -628,3 +628,21 @@ func TestTargetBranch(t *testing.T) {
 		}
 	}
 }
+
+// After an update from an older version, Pit does not know the base branch of any pull request.
+func TestPollFillsInAnUnknownBaseBranch(t *testing.T) {
+	p := start(t)
+	p.fake.Open("a change", true)
+	p.poll(true)
+	p.exec(`UPDATE snapshots SET base_branch = ''`)
+	p.fake.Advance(time.Hour) // The next poll does not list the pull request as changed.
+	p.fake.Open("another", false)
+	p.poll(false)
+	p.fake.Advance(time.Hour)
+	p.fake.Open("one more", false)
+	p.poll(false)
+	p.work()
+	if got := p.saved()[0].BaseBranch; got != githubtest.DefaultBranch {
+		t.Fatalf("base branch = %q", got)
+	}
+}

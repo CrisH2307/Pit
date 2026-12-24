@@ -103,7 +103,7 @@ func converge(ctx context.Context, gh GitHub, snap store.Snapshot, answer string
 		var repair func() error
 		switch {
 		case len(mine) == 0 && (snap.State != domain.Open && answer == "" || created):
-			// Pit does not start to talk on something that is closed, except to answer a command. And if GitHub does not show a new comment yet,
+			// Pit does not start a comment on something that is closed, except to answer a command. And if GitHub does not show a new comment yet,
 			// a second one would be wrong. The later check looks again.
 		case len(mine) == 0:
 			repair = func() error { created = true; return gh.CreateComment(ctx, snap.Number, want) }

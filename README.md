@@ -44,9 +44,9 @@ The engine copies the issues and pull requests into its database and looks for c
 - `approvers`: GitHub names, without `@`. If one of them renames their account, change the file at once, because another person can then take the old name.
 - `ai`: optional, and not used yet. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out.
 
-**Commands.** An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, within about two minutes. The commands themselves come with the next versions. Pit ignores commands from other people, commands in edited comments, and commands from before its first start.
+**Commands.** An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. The commands themselves come with the next versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 
-**Target branch.** Pit uses the default branch of the repository. Set `PIT_TARGET_BRANCH` if your pull requests go to another one.
+**Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. Pit only stores it for now.
 
 Webhooks are optional. Set `PIT_WEBHOOK_SECRET` to turn them on. Pit then listens at `/webhook` on `127.0.0.1:8080`, or on the address in `PIT_WEBHOOK_ADDR`.
 

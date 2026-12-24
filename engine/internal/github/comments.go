@@ -49,10 +49,11 @@ func (c *Client) AllComments(ctx context.Context) ([]Comment, error) {
 	return c.ownComments(ctx, c.path("/issues/comments?sort=created&direction=asc&per_page=100"))
 }
 
-// ChangedComments lists the comments of all people that are new or edited since a time.
+// ChangedComments lists all comments that are new or edited since a time, also those of the App.
+// GitHub gives times in whole seconds, so an edit in the same second as the writing is not noticed.
 func (c *Client) ChangedComments(ctx context.Context, since time.Time) (list []Comment, err error) {
-	// Newest first, for the same reason as in Changed.
-	q := url.Values{"sort": {"updated"}, "direction": {"desc"}, "per_page": {"100"}, "since": {since.UTC().Format(time.RFC3339)}}
+	// Newest first, for the same reason as in Changed. Comments can be long, so the pages are short.
+	q := url.Values{"sort": {"updated"}, "direction": {"desc"}, "per_page": {"50"}, "since": {since.UTC().Format(time.RFC3339)}}
 	err = pages(ctx, c, c.path("/issues/comments?%s", q.Encode()), func(_ http.Header, page []comment) error {
 		for _, m := range page {
 			one, err := m.comment()

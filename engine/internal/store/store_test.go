@@ -1,13 +1,17 @@
 package store
 
 import (
+	"io/fs"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/CrisH2307/Pit/engine/internal/testdb"
+	"github.com/CrisH2307/Pit/migrations"
 )
 
 func open(t *testing.T) *Store {
@@ -85,5 +89,34 @@ func TestMigrate(t *testing.T) {
 	}
 	if known < 1 {
 		t.Fatalf("Open applied %d migrations, want at least 1", known)
+	}
+}
+
+// A database that has already finished its first scan must not start again with a new first scan.
+func TestMigrationKeepsTheFirstScan(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), testdb.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Store{pool: pool, log: slog.New(slog.DiscardHandler)}
+	t.Cleanup(s.Close)
+	old := fstest.MapFS{}
+	names, _ := fs.Glob(migrations.Files, "*.sql")
+	for _, name := range names[:3] {
+		data, err := fs.ReadFile(migrations.Files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: data}
+	}
+	if err := s.migrate(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	s.mustExec(t, `INSERT INTO repos (full_name, polled_at) VALUES ('a/b', now()), ('a/new', NULL)`)
+	if err := s.migrate(t.Context(), migrations.Files); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.number(t, `SELECT count(*) FROM repos WHERE first_polled_at IS NOT DISTINCT FROM polled_at`); n != 2 {
+		t.Fatalf("%d of 2 repositories are right after the migration", n)
 	}
 }
