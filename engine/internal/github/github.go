@@ -64,6 +64,7 @@ type Client struct {
 	token   string
 	expires time.Time
 	slug    string
+	notMe   string // a name that turned out not to be the one GitHub shows on the App's comments
 
 	// WriteGap is the shortest time between two writes. Only tests change it.
 	WriteGap time.Duration

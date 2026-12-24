@@ -71,12 +71,14 @@ type Server struct {
 
 	comments []Comment // oldest first
 	nextID   int64
+	bot      string // the name that new comments of the App get
+	delay    int    // how many lists do not show the newest comment yet
 	seen     []string
 }
 
 // New starts a server. Its clock is far ahead of the local one.
 func New(t *testing.T) *Server {
-	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}, tokens: map[string]bool{}}
+	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}, tokens: map[string]bool{}, bot: Bot}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
@@ -143,6 +145,20 @@ func (s *Server) addComment(number int, author, body string) int64 {
 	s.comments = append(s.comments, Comment{s.nextID, number, author, body})
 	s.touch(s.items[number])
 	return s.nextID
+}
+
+// DelayComments hides the newest comment in the next lists. GitHub does not promise to show it at once.
+func (s *Server) DelayComments(lists int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.delay = lists
+}
+
+// WriteAs changes the name that new comments of the App get, without a new name in the App's own data.
+func (s *Server) WriteAs(login string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bot = login
 }
 
 // RemoveComment deletes a comment, as a maintainer can do.
@@ -281,7 +297,8 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 			answer(w, 404, map[string]any{"message": "Not Found"})
 			return
 		}
-		answer(w, 201, map[string]any{"id": s.addComment(it.Number, Bot, body(r))})
+		id := s.addComment(it.Number, s.bot, body(r))
+		answer(w, 201, map[string]any{"id": id, "user": map[string]any{"login": s.bot}})
 	}))
 	mux.HandleFunc("PATCH "+repo+"/issues/comments/{id}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		if i := s.ownComment(r); i >= 0 {
@@ -316,8 +333,13 @@ func (s *Server) ownComment(r *http.Request) int {
 
 func (s *Server) listComments(w http.ResponseWriter, r *http.Request, want func(Comment) bool) {
 	var list []Comment
+	late := s.nextID + 1
+	if s.delay > 0 {
+		s.delay--
+		late = s.nextID
+	}
 	for _, c := range s.comments {
-		if want(c) {
+		if want(c) && c.ID < late {
 			list = append(list, c)
 		}
 	}

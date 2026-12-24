@@ -77,19 +77,41 @@ func (c *Client) login(ctx context.Context) (string, error) {
 	return c.slug + "[bot]", nil
 }
 
-// CreateComment writes a new comment on an item.
+// CreateComment writes a new comment on an item. It then checks that the App would find it again. Otherwise Pit
+// would write one comment after the other.
 func (c *Client) CreateComment(ctx context.Context, number int, body string) error {
-	return c.write(ctx, http.MethodPost, c.path("/issues/%d/comments", number), map[string]string{"body": body})
+	me, err := c.login(ctx)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	wrong := me == c.notMe
+	c.mu.Unlock()
+	if wrong {
+		return fmt.Errorf("GitHub does not show the App's comments under the name %s, so Pit cannot find them again", me)
+	}
+	var made comment
+	path := c.path("/issues/%d/comments", number)
+	if err := c.write(ctx, http.MethodPost, path, map[string]string{"body": body}, &made); err != nil {
+		return err
+	}
+	if made.User.Login != me {
+		c.mu.Lock()
+		c.notMe, c.slug = me, "" // The App may have a new name. Read it again for the next try.
+		c.mu.Unlock()
+		return fmt.Errorf("the App wrote as %s, not as %s", made.User.Login, me)
+	}
+	return nil
 }
 
 // EditComment replaces the text of a comment.
 func (c *Client) EditComment(ctx context.Context, id int64, body string) error {
-	return c.write(ctx, http.MethodPatch, c.path("/issues/comments/%d", id), map[string]string{"body": body})
+	return c.write(ctx, http.MethodPatch, c.path("/issues/comments/%d", id), map[string]string{"body": body}, nil)
 }
 
 // DeleteComment removes a comment.
 func (c *Client) DeleteComment(ctx context.Context, id int64) error {
-	return c.write(ctx, http.MethodDelete, c.path("/issues/comments/%d", id), nil)
+	return c.write(ctx, http.MethodDelete, c.path("/issues/comments/%d", id), nil, nil)
 }
 
 const (
@@ -98,7 +120,7 @@ const (
 )
 
 // write sends a change. It goes slower than GitHub's limits for new content.
-func (c *Client) write(ctx context.Context, method, path string, in any) error {
+func (c *Client) write(ctx context.Context, method, path string, in, out any) error {
 	c.writing.Lock()
 	defer c.writing.Unlock()
 	now := time.Now()
@@ -115,6 +137,6 @@ func (c *Client) write(ctx context.Context, method, path string, in any) error {
 		}
 	}
 	c.writes = append(c.writes, time.Now())
-	_, err := c.do(ctx, method, path, in, nil)
+	_, err := c.do(ctx, method, path, in, out)
 	return err
 }
