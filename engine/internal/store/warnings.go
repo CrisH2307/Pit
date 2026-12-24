@@ -14,7 +14,7 @@ type Comparison struct {
 	Requirement *Requirement // whose clauses are compared, or nil if there is nothing to compare
 	Author      string       // of the issue
 	Done        int          // how many clauses of other issues were compared
-	Unsure      bool         // A part of an AI answer was not usable.
+	Unsure      bool         // A part of an AI answer was not usable or had no room for more.
 	Left        []Clause     // the clauses that were not compared yet, newest first
 	Reason      string       // why the last try failed, or empty
 }
@@ -35,15 +35,20 @@ func (s *Store) Comparison(ctx context.Context, workItemID int64) (c Comparison,
 	if c.Requirement, err = requirement(ctx, s.pool, workItemID); err != nil {
 		return c, err
 	}
-	// Two approved issues need only one comparison. The other one can have done it already.
+	// Two approved issues need only one comparison. The other one can have done it already. It leaves out the clauses
+	// that it replaces.
 	rows, err = s.pool.Query(ctx, `
-		SELECT o.number, o.position, o.text, o.requirement_id, mine.complete, NOT EXISTS (
-			SELECT FROM current_clauses m WHERE m.work_item_id = $1 AND NOT EXISTS (
-				SELECT FROM comparisons WHERE requirement_id = o.requirement_id AND old_id = $2 AND old_position = m.position))
+		SELECT o.number, o.position, o.text, o.requirement_id, coalesce(mine.complete, theirs.complete)
 		FROM current_clauses o
 		LEFT JOIN comparisons mine ON mine.requirement_id = $2 AND old_id = o.requirement_id AND old_position = o.position
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS clauses, CASE WHEN bool_and(done.complete IS NOT NULL) THEN bool_and(done.complete) END AS complete
+			FROM current_clauses m
+			LEFT JOIN comparisons done ON done.requirement_id = o.requirement_id AND old_id = $2 AND old_position = m.position
+			WHERE m.work_item_id = $1 AND NOT EXISTS (SELECT FROM replacements p
+				WHERE p.requirement_id = o.requirement_id AND p.old_id = $2 AND p.old_position = m.position)) theirs
 		WHERE o.repo_id = (SELECT repo_id FROM work_items WHERE id = $1) AND o.work_item_id <> $1 AND o.counts
-			AND NOT EXISTS (SELECT FROM replacements p
+			AND theirs.clauses > 0 AND NOT EXISTS (SELECT FROM replacements p
 				WHERE p.requirement_id = $2 AND p.old_id = o.requirement_id AND p.old_position = o.position)
 		ORDER BY o.requirement_id DESC, o.position`, workItemID, c.Requirement.ID)
 	if err != nil {
@@ -51,14 +56,13 @@ func (s *Store) Comparison(ctx context.Context, workItemID int64) (c Comparison,
 	}
 	var o Clause
 	var complete *bool
-	var byOther bool
-	_, err = pgx.ForEachRow(rows, []any{&o.Issue, &o.Position, &o.Text, &o.RequirementID, &complete, &byOther}, func() error {
-		if complete == nil && !byOther {
+	_, err = pgx.ForEachRow(rows, []any{&o.Issue, &o.Position, &o.Text, &o.RequirementID, &complete}, func() error {
+		if complete == nil {
 			c.Left = append(c.Left, o)
 			return nil
 		}
 		c.Done++
-		c.Unsure = c.Unsure || complete != nil && !*complete
+		c.Unsure = c.Unsure || !*complete
 		return nil
 	})
 	return c, err
@@ -82,14 +86,6 @@ func SaveComparison(ctx context.Context, tx pgx.Tx, workItemID int64, r *Require
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO comparisons VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, r.ID, old.RequirementID, old.Position, complete); err != nil {
 			return false, fmt.Errorf("save a comparison: %w", err)
-		}
-	}
-	if r.Approved { // The other issues can still say that they were not compared with this one.
-		comment := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, Comment) }
-		if err := forEach(ctx, tx, comment, `
-			SELECT o.work_item_id FROM comparisons c JOIN current_requirements o ON o.id = old_id
-			WHERE requirement_id = $1 AND o.counts`, r.ID); err != nil {
-			return false, err
 		}
 	}
 	for _, c := range clashes {
@@ -135,14 +131,20 @@ func saveWarning(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requiremen
 	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}
-	// The clause of this issue was reworded, and the clash is still there. The warning keeps its number.
+	// If only one clause of this issue was changed since the warning, it is the same clash in new words, and the warning
+	// keeps its number. In other cases both stay. Otherwise a new clause could hide the clash of an old one.
 	tag, err = tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE warnings SET one_text = $2, one_quote = $3, two_text = $5, two_quote = $6, why = $7
 		WHERE id = (
-			SELECT min(id) FROM warnings
-			WHERE one_item = $1 AND two_item = $4 AND closed_at IS NULL AND %s
-				AND %s_text NOT IN (SELECT text FROM current_clauses WHERE work_item_id = %s_item))`,
-		map[string]string{"one": "two_text = $5", "two": "one_text = $2"}[mine], mine, mine), args...)
+			SELECT min(w.id) FROM warnings w
+			CROSS JOIN LATERAL (
+				SELECT ARRAY(SELECT text FROM clauses WHERE requirement_id = r.id) AS texts FROM requirements r
+				WHERE work_item_id = %[1]s_item AND EXISTS (SELECT FROM clauses WHERE requirement_id = r.id AND text = %[1]s_text)
+				ORDER BY revision DESC LIMIT 1) old
+			WHERE one_item = $1 AND two_item = $4 AND closed_at IS NULL AND %[2]s AND %[1]s_text <> ALL($8)
+				AND 1 = (SELECT count(*) FROM unnest(old.texts) t WHERE t <> ALL($8))
+				AND 1 = (SELECT count(*) FROM unnest($8::text[]) t WHERE t <> ALL(old.texts)))`,
+		mine, map[string]string{"one": "two_text = $5", "two": "one_text = $2"}[mine]), append(args, r.Clauses)...)
 	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}

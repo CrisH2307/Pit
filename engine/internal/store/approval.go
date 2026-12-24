@@ -66,19 +66,19 @@ func Activate(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requirement) 
 	if err := RequestComparison(ctx, tx, workItemID); err != nil { // The issue can be closed. Then only this makes its clauses count.
 		return err
 	}
-	if err := ShowRequirement(ctx, tx, workItemID); err != nil {
-		return err
-	}
 	var number int
 	if err := tx.QueryRow(ctx, `SELECT number FROM work_items WHERE id = $1`, workItemID).Scan(&number); err != nil {
 		return err
 	}
+	changed := []int64{workItemID}
 	for _, c := range r.Replaces {
-		if err := retire(ctx, tx, c, fmt.Sprintf("replaced by #%d", number)); err != nil {
+		issue, err := retire(ctx, tx, c, fmt.Sprintf("replaced by #%d", number))
+		if err != nil {
 			return err
 		}
+		changed = append(changed, issue)
 	}
-	return nil
+	return ShowRequirement(ctx, tx, changed...)
 }
 
 // Retire ends an active clause of the same repository. It reports false if there is no such clause.
@@ -87,33 +87,40 @@ func Retire(ctx context.Context, tx pgx.Tx, workItemID int64, ref domain.ClauseR
 	if err != nil || c == nil {
 		return false, err
 	}
-	return true, retire(ctx, tx, *c, storable(reason))
+	issue, err := retire(ctx, tx, *c, storable(reason))
+	if err != nil {
+		return false, err
+	}
+	return true, ShowRequirement(ctx, tx, issue)
 }
 
-func retire(ctx context.Context, tx pgx.Tx, c Clause, reason string) error {
+// retire returns the ID of the issue of the clause. Its comment must change.
+func retire(ctx context.Context, tx pgx.Tx, c Clause, reason string) (issue int64, err error) {
 	// A clause can have been retired since the approval. Then its first reason stays.
 	if _, err := tx.Exec(ctx, `
 		UPDATE clauses SET retired_at = now(), retired_reason = $3
 		WHERE requirement_id = $1 AND position = $2 AND retired_at IS NULL`, c.RequirementID, c.Position, reason); err != nil {
-		return fmt.Errorf("retire clause %s: %w", c.ClauseRef, err)
+		return 0, fmt.Errorf("retire clause %s: %w", c.ClauseRef, err)
 	}
-	var issue int64
-	if err := tx.QueryRow(ctx, `SELECT work_item_id FROM requirements WHERE id = $1`, c.RequirementID).Scan(&issue); err != nil {
-		return err
-	}
-	return ShowRequirement(ctx, tx, issue)
+	err = tx.QueryRow(ctx, `SELECT work_item_id FROM requirements WHERE id = $1`, c.RequirementID).Scan(&issue)
+	return issue, err
 }
 
-// ShowRequirement asks for a new comment on an issue, on the pull requests that name it, and on the issues that share
-// a warning with it.
-func ShowRequirement(ctx context.Context, tx pgx.Tx, issue int64) error {
+// ShowRequirement asks for new comments on issues that changed, on the pull requests that name them, and on the issues
+// that share a warning with them. If an approver ever accepted one of them, other clauses may count now. Then the issues
+// that say with what they were compared need a new comment too. Name all issues in one call, because two calls in
+// one transaction can block another worker. Postgres then stops one of them, and its job runs again.
+func ShowRequirement(ctx context.Context, tx pgx.Tx, issues ...int64) error {
 	comment := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, Comment) }
 	return forEach(ctx, tx, comment, `
-		SELECT $1::bigint UNION
-		SELECT two_item FROM warnings WHERE one_item = $1 UNION
-		SELECT one_item FROM warnings WHERE two_item = $1 UNION
+		SELECT unnest($1::bigint[]) UNION
+		SELECT two_item FROM warnings WHERE one_item = ANY($1) UNION
+		SELECT one_item FROM warnings WHERE two_item = ANY($1) UNION
 		SELECT l.work_item_id FROM links l JOIN work_items pr ON pr.id = l.work_item_id
-		JOIN work_items w ON w.repo_id = pr.repo_id AND w.number = l.issue WHERE w.id = $1`, issue)
+		JOIN work_items w ON w.repo_id = pr.repo_id AND w.number = l.issue WHERE w.id = ANY($1) UNION
+		SELECT o.work_item_id FROM current_requirements o WHERE o.in_use AND (o.activated_at IS NULL OR o.not_compared <> '')
+			AND EXISTS (SELECT FROM requirements r JOIN work_items w ON w.id = r.work_item_id
+				WHERE w.id = ANY($1) AND w.repo_id = o.repo_id AND r.approved_at IS NOT NULL)`, issues)
 }
 
 func saveLinks(ctx context.Context, tx pgx.Tx, workItemID int64, issues []int) error {

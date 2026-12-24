@@ -31,6 +31,9 @@ const (
 	othersComparesPerDay = 3
 )
 
+// TooExpensive is the reason if one call can cost more than the budget for a day. A shorter question can be possible.
+const TooExpensive = "one analysis of this text can cost more than the AI budget for a day"
+
 // Reservation says if a call may start. Exactly one of ID, Output and Reason is set.
 type Reservation struct {
 	ID     int64         // The call may start. It must end with EndCall.
@@ -109,7 +112,7 @@ func (s *Store) ReserveCall(ctx context.Context, c Call, monthly int64) (r Reser
 		r.Again = tomorrow
 		switch {
 		case c.Cost > mine:
-			r.Reason, r.Again = "one analysis of this text can cost more than the AI budget for a day", 0
+			r.Reason, r.Again = TooExpensive, 0
 		case month+c.Cost > monthly:
 			r.Reason = "the AI budget for this month is used up"
 		case day+c.Cost > perDay:

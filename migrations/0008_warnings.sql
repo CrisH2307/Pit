@@ -19,7 +19,7 @@ ORDER BY r.work_item_id, r.activated_at IS NOT NULL DESC, r.revision DESC;
 
 -- Without the retired ones.
 CREATE VIEW current_clauses AS
-SELECT r.repo_id, r.work_item_id, r.number, c.position, c.text, c.requirement_id, r.counts, r.in_use
+SELECT r.repo_id, r.work_item_id, r.number, c.position, c.text, c.requirement_id, r.counts
 FROM current_requirements r JOIN clauses c ON c.requirement_id = r.id WHERE c.retired_at IS NULL;
 
 -- The clauses of a requirement were compared with this clause of another issue.
@@ -27,7 +27,7 @@ CREATE TABLE comparisons (
     requirement_id bigint NOT NULL REFERENCES requirements,
     old_id         bigint NOT NULL,
     old_position   integer NOT NULL,
-    complete       boolean NOT NULL, -- false: a part of the AI answer was not usable, so a clash can be missing
+    complete       boolean NOT NULL, -- false: a part of the AI answer was not usable or had no room for more, so a clash can be missing
     PRIMARY KEY (requirement_id, old_id, old_position),
     FOREIGN KEY (old_id, old_position) REFERENCES clauses
 );
