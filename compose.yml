@@ -7,7 +7,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    # The private key is readable for one user only, so Pit runs as this user.
+    # Only the owner of the private key can read it, so PIT_UID must be the number of this user.
     user: ${PIT_UID:-65532}
     read_only: true
     cap_drop: [ALL]
