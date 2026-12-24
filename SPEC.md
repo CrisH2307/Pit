@@ -151,7 +151,7 @@ OPEN --> RESOLVED    one of the two clauses is retired, replaced or gone
 
 A warning belongs to the exact words of two clauses and keeps its number. The AI can answer differently each time, so a warning never closes because the AI does not repeat it. After an edit, the comment still names it until the AI finds it again or an approver accepts the new text. A dismissed warning stays dismissed while both clauses have the same words. While an issue is closed and its clauses are not active, its warnings do not count.
 
-An issue gets at most 20 comparison calls per day, and at most 3 if its author is not an approver and nobody has approved it. Otherwise a stranger could use up the budget.
+An issue gets at most 20 comparison calls per day, and at most 3 if its author is not an approver and nobody has approved its current text. Otherwise a stranger could use up the budget.
 
 | Stage | Effect of an open warning |
 |---|---|
