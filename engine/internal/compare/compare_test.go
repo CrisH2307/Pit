@@ -363,6 +363,8 @@ func TestWarningsDoNotDisappearByChance(t *testing.T) {
 	p.shows(two, "not found again")
 	p.approve(two, "")
 	p.hides(two, "W1")
+	p.rewrite(two, "", "Another text")
+	p.hides(two, "W1")
 
 	// The words that had the warning are back.
 	p.rewrite(two, "", "Users may delete all")
@@ -395,6 +397,32 @@ func TestWhatClosesAWarning(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSupersededClauseIsNotCompared(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("Supersedes: #1.1", remove)
+	p.asked(0)
+	p.shows(two, "nothing to compare")
+}
+
+// One comparison is enough for two approved issues. Both comments must know about it.
+func TestTheOtherIssueWasCompared(t *testing.T) {
+	p := start(t)
+	one, two := p.issue("", "First"), p.issue("", "Second")
+	p.ai.answer = &ai.Answer{Reason: "the AI is off", Again: time.Hour}
+	p.approve(one, "")
+	p.approve(two, "")
+	p.state(one, domain.Closed)
+	p.state(one, domain.Open)
+	p.shows(one, "**Not compared** with `#2.1`")
+	p.ai.calls, p.ai.answer = nil, nil
+	p.exec(`UPDATE jobs SET run_after = now() WHERE kind = 'compare' AND work_item_id = (SELECT id FROM work_items WHERE number = 2)`)
+	p.work()
+	p.asked(1)
+	p.shows(two, "Compared with 1 active")
+	p.shows(one, "Compared with 1 active")
 }
 
 func TestApprovedClausesOfAClosedIssue(t *testing.T) {
