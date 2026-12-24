@@ -24,8 +24,8 @@ const Lease = 60 * time.Second
 // MaxAttempts is the number of failures in a row before a job stops as failed.
 const MaxAttempts = 8
 
-// ErrStale means that another worker has taken the job. The caller must drop its result.
-var ErrStale = errors.New("another worker has taken this job")
+// ErrStale means that the job no longer belongs to this claim. The caller must drop its result.
+var ErrStale = errors.New("the job no longer belongs to this worker")
 
 // Job is one claim. Token proves which claim it is.
 type Job struct {
@@ -146,7 +146,7 @@ func storable(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s[:min(len(s), 1000)], "?"), "\x00", "?")
 }
 
-// RetryFailed gives every failed job a new start. The engine calls it at startup and once per hour.
+// RetryFailed gives every failed job a new start. It is meant for the start of the engine and once per hour.
 func (s *Store) RetryFailed(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE jobs SET state = 'pending', attempts = 0, run_after = now() WHERE state = 'failed'`)
