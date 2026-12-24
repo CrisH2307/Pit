@@ -34,7 +34,8 @@ GitHub's documentation allows an App to bypass a ruleset, but it does not mentio
 
 1. After any refusal or lost answer, read `main` before doing anything else:
    - `main` is the candidate, or already contains it: finish the landing.
-   - `main` moved to something else: build a new candidate.
+   - `main` moved forward from the candidate's base: build a new candidate.
+   - `main` no longer contains that base: pause the queue and ask a maintainer, as section 3.3 says.
    - `main` did not move after a refusal: pause and report. A rule or a permission refused the update, and a new candidate would only repeat it.
    - `main` did not move after a lost answer: retry the same SHA.
 2. Merged PRs were seen as merged within 6 seconds. Mark a PR `partly_landed` only if it is still open and its head differs from the tested head. If the head is the same, keep polling for a limited time, then report an error.
