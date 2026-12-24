@@ -31,6 +31,12 @@ func Approve(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requirement, a
 	if _, err := tx.Exec(ctx, `UPDATE requirements SET approved_by = $2, approved_at = $3 WHERE id = $1`, r.ID, actor, at); err != nil {
 		return fmt.Errorf("approve requirement %d: %w", r.ID, err)
 	}
+	if err := closeEarlier(ctx, tx, workItemID, r); err != nil {
+		return err
+	}
+	if err := RequestComparison(ctx, tx, workItemID); err != nil {
+		return err
+	}
 	return ShowRequirement(ctx, tx, workItemID)
 }
 
@@ -56,6 +62,9 @@ func OtherReplacement(ctx context.Context, tx pgx.Tx, r *Requirement) (issue int
 func Activate(ctx context.Context, tx pgx.Tx, workItemID int64, r *Requirement) error {
 	if _, err := tx.Exec(ctx, `UPDATE requirements SET activated_at = now() WHERE id = $1`, r.ID); err != nil {
 		return fmt.Errorf("activate requirement %d: %w", r.ID, err)
+	}
+	if err := RequestComparison(ctx, tx, workItemID); err != nil { // The issue can be closed. Then only this makes its clauses count.
+		return err
 	}
 	if err := ShowRequirement(ctx, tx, workItemID); err != nil {
 		return err
@@ -95,11 +104,14 @@ func retire(ctx context.Context, tx pgx.Tx, c Clause, reason string) error {
 	return ShowRequirement(ctx, tx, issue)
 }
 
-// ShowRequirement asks for a new comment on an issue and on the pull requests that name it.
+// ShowRequirement asks for a new comment on an issue, on the pull requests that name it, and on the issues that share
+// a warning with it.
 func ShowRequirement(ctx context.Context, tx pgx.Tx, issue int64) error {
 	comment := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, Comment) }
 	return forEach(ctx, tx, comment, `
 		SELECT $1::bigint UNION
+		SELECT two_item FROM warnings WHERE one_item = $1 UNION
+		SELECT one_item FROM warnings WHERE two_item = $1 UNION
 		SELECT l.work_item_id FROM links l JOIN work_items pr ON pr.id = l.work_item_id
 		JOIN work_items w ON w.repo_id = pr.repo_id AND w.number = l.issue WHERE w.id = $1`, issue)
 }

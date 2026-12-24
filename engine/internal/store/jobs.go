@@ -20,6 +20,7 @@ const (
 
 	RunCommands Kind = "command" // run the waiting commands of the item
 	Draft       Kind = "draft"   // read the clauses out of an issue
+	Compare     Kind = "compare" // look for clashes between the clauses of an issue and those of other issues
 )
 
 // Lease is how long a worker owns a job. After that, another worker may take it.

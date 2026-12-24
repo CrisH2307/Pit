@@ -132,6 +132,11 @@ func SaveRequirement(ctx context.Context, tx pgx.Tx, workItemID int64, r Require
 	return true, nil
 }
 
+// Counts reports if there is a clause at a position and nobody has retired it.
+func (r *Requirement) Counts(position int) bool {
+	return position >= 1 && position <= len(r.Clauses) && !slices.Contains(r.Retired, position)
+}
+
 // Approves reports if an approver accepted this text. Then a new draft cannot change what they accepted.
 func (r *Requirement) Approves(textHash string) bool { return r.Approved && r.TextHash == textHash }
 

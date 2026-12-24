@@ -468,6 +468,59 @@ func TestSecondCallIsNotANewText(t *testing.T) {
 	}
 }
 
+func TestLimitsForComparisons(t *testing.T) {
+	fill := func(s *server, n int, state, when string) {
+		s.exec(fmt.Sprintf(`INSERT INTO analyses (work_item_id, settings, model, prompt_version, input_hash, by_approver, state, output, reason, reserved, compare, created_at)
+			SELECT 1, 's', 'm', 'x', 'text ' || g, false, '%s', CASE '%[1]s' WHEN 'done' THEN 'x' ELSE '' END, CASE '%[1]s' WHEN 'done' THEN '' ELSE 'x' END, 0, true, %s
+			FROM generate_series(1, %d) g`, state, when, n))
+	}
+	for name, tc := range map[string]struct {
+		calls             int
+		state, when       string
+		approver, compare bool
+		refused           bool
+	}{
+		"third of a stranger":       {2, "done", "now()", false, true, false},
+		"fourth of a stranger":      {3, "done", "now()", false, true, true},
+		"failed ones count":         {3, "not_run", "now()", false, true, true},
+		"refused ones do not":       {3, "refused", "now()", false, true, false},
+		"those of yesterday do not": {3, "done", "now() - interval '1 day'", false, true, false},
+		"an approver can go on":     {19, "done", "now()", true, true, false},
+		"also only to a limit":      {20, "done", "now()", true, true, true},
+		"drafts are still possible": {20, "done", "now()", true, false, false},
+		"drafts of a stranger, too": {20, "done", "now()", false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := start(t, 5)
+			fill(s, tc.calls, tc.state, tc.when)
+			q := question(1, "hello")
+			q.ByApprover, q.Compare = tc.approver, tc.compare
+			a := s.ask(q)
+			if refused := a.Reason == "this issue was compared too often today" && a.Again > 0; refused != tc.refused || !refused && a.Output == "" {
+				t.Fatalf("answer = %+v", a)
+			}
+		})
+	}
+}
+
+// Many comparisons do not use up the texts of a day, and a comparison gets two new calls on the next day.
+func TestComparisonIsTriedAgainTheNextDay(t *testing.T) {
+	s := start(t, 5)
+	s.on(reply("m-2026", "Sure!", "stop", 1, 1))
+	q := question(1, "hello")
+	q.Compare = true
+	s.ask(q)
+	s.ask(q)
+	if a := s.ask(q); s.calls.Load() != 2 || a.Again <= 0 || a.Again > 24*time.Hour {
+		t.Fatalf("%d calls, answer = %+v", s.calls.Load(), a)
+	}
+	s.exec(`UPDATE analyses SET created_at = created_at - interval '1 day'`)
+	s.on(reply("m-2026", `{"ok":true}`, "stop", 1, 1))
+	if a := s.ask(q); a.Output == "" {
+		t.Fatalf("answer = %+v", a)
+	}
+}
+
 func TestMonthlyBudget(t *testing.T) {
 	s := start(t, 0.1)
 	s.exec(`INSERT INTO analyses (work_item_id, settings, model, prompt_version, input_hash, by_approver, state, output, reserved, created_at)

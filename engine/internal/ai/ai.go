@@ -56,7 +56,8 @@ func New(rules policy.AI, key string, private func(context.Context) (bool, error
 // Question is what Pit asks.
 type Question struct {
 	WorkItemID    int64
-	ByApprover    bool // An approver opened the issue.
+	ByApprover    bool // The question uses the budget of the approvers.
+	Compare       bool // It compares clauses. Otherwise it drafts them.
 	PromptVersion string
 	Prompt        string                    // Pit's own words
 	Input         string                    // text from people, which can hold anything
@@ -99,7 +100,7 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 	settings := fmt.Sprintf("%q %q %q %d", c.rules.Address, model.Name, model.Answers, model.MaxOutputTokens)
 	r, err := c.Store.ReserveCall(ctx, store.Call{
 		Settings: domain.Hash(settings), PromptVersion: q.PromptVersion, InputHash: domain.Hash(q.Input), Model: model.Name,
-		WorkItemID: q.WorkItemID, ByApprover: q.ByApprover,
+		WorkItemID: q.WorkItemID, ByApprover: q.ByApprover, Compare: q.Compare,
 		// A token is at least one byte, so the request has at most as many tokens as bytes.
 		Cost: cost(model, len(body), model.MaxOutputTokens),
 	}, millionths(*c.rules.MonthlyBudget*1e6))
