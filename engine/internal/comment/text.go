@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -16,7 +17,8 @@ type View struct {
 	store.Snapshot
 	Answer      string // to the last command, or empty
 	Requirement *store.Requirement
-	Drafting    bool // Pit reads this issue. Otherwise its text is older than Pit's first scan.
+	Links       []store.Link // what a pull request names
+	Drafting    bool         // Pit reads this issue. Otherwise its text is older than Pit's first scan.
 }
 
 func load(ctx context.Context, db *store.Store, workItemID int64) (v View, err error) {
@@ -24,6 +26,10 @@ func load(ctx context.Context, db *store.Store, workItemID int64) (v View, err e
 		return v, err
 	}
 	if v.Answer, err = db.LastAnswer(ctx, workItemID); err != nil {
+		return v, err
+	}
+	if v.IsPR {
+		v.Links, err = db.Links(ctx, workItemID)
 		return v, err
 	}
 	v.Requirement, v.Drafting, err = db.Requirement(ctx, workItemID)
@@ -37,7 +43,7 @@ func Text(v View) string {
 	fmt.Fprintf(&b, "<!-- pit item=%d revision=%d -->\n", v.Number, v.Seq)
 	head := ""
 	if v.IsPR {
-		b.WriteString("**Pit** is watching this pull request. It cannot check anything yet.")
+		b.WriteString(pull(v))
 		if v.HeadSHA != "" {
 			head = fmt.Sprintf(", head `%.7s`", v.HeadSHA)
 		}
@@ -55,10 +61,21 @@ const byHand = "You can also write the clauses yourself, as a list below a headi
 
 func issue(v View) string {
 	r := v.Requirement
+	same := r != nil && r.TextHash == domain.TextHash(v.Title, v.HTML)
 	switch {
+	case r != nil && r.Active:
+		text := fmt.Sprintf("**Pit: ACTIVE** requirement #%d\n\n%s\n\nThese clauses count now", v.Number, block(v.Number, r))
+		if len(r.Retired) == len(r.Clauses) {
+			text = fmt.Sprintf("**Pit: RETIRED** requirement #%d\n\n%s\n\nNo clause counts any more", v.Number, block(v.Number, r))
+		}
+		text += ". An edit of this issue does not change them."
+		if len(r.Retired) < len(r.Clauses) {
+			text += " To change one, open a new issue with a line like `Supersedes: #" + strconv.Itoa(v.Number) + ".1`."
+		}
+		return text
 	case !v.Drafting:
 		return "**Pit** has not read this issue yet. It reads the issue after the next edit, or when it is opened again."
-	case r == nil || r.TextHash != domain.TextHash(v.Title, v.HTML):
+	case !same:
 		return "**Pit: Rechecking.** The text is new or has changed."
 	case r.Reason != "" && r.Again:
 		when := "later"
@@ -69,11 +86,62 @@ func issue(v View) string {
 	case r.Reason != "":
 		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit, or when it is opened again.\n\n%s", r.Reason, byHand)
 	}
+	if r.Approved {
+		return fmt.Sprintf("**Pit: APPROVED** requirement #%d\n\n%s\n\n"+
+			"Next: the clauses become active when a pull request with the line `Requirement: #%d` is merged into the target branch. "+
+			"If the text of this issue changes before that, it needs a new approval.", v.Number, block(v.Number, r), v.Number)
+	}
 	note := ""
 	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {
 		note = "\n\nThere is other text below the heading `Requirements`. Only the list counts, so check if a clause needs that text."
 	}
-	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s", v.Number, block(v.Number, r), note, confidence(r))
+	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s\n\n"+
+		"Next: an approver writes `/pit approve %s` in a new comment, or `/pit approve %s baseline` if this already exists.",
+		v.Number, block(v.Number, r), note, confidence(r), r.Code, r.Code)
+}
+
+func pull(v View) string {
+	if len(v.Links) == 0 {
+		return "**Pit** is watching this pull request. It names no requirement. If there is an issue for it, add a line like `Requirement: #12` to the description."
+	}
+	text := "**Pit** is watching this pull request.\n"
+	inactive := false
+	for _, l := range v.Links {
+		text += fmt.Sprintf("\n- Requirement #%d: %s", l.Issue, state(l))
+		inactive = inactive || l.Requirement == nil || !l.Requirement.Active
+	}
+	if v.State != domain.Merged || !inactive {
+		return text
+	}
+	why := "it was merged into another branch than the target branch"
+	if v.Links[0].Landed {
+		why = "nobody had approved the current text before the merge"
+	}
+	return text + "\n\nThis pull request did not activate everything, because " + why +
+		". For something that exists now, an approver can add the word `baseline` to the approve command on the issue."
+}
+
+func state(l store.Link) string {
+	r := l.Requirement
+	switch {
+	case !l.Known:
+		return "not found. Is this the number of an issue?"
+	case r != nil && r.Active && len(r.Retired) == len(r.Clauses):
+		return "retired"
+	case r != nil && r.Active:
+		return "active"
+	case r == nil:
+		return "no draft yet"
+	case !l.SameText && r.Approved:
+		return "the approval is out of date, because the issue changed"
+	case !l.SameText:
+		return "the issue changed, and Pit reads it again"
+	case r.Approved:
+		return "approved"
+	case r.Reason != "":
+		return "not analysed"
+	}
+	return "a draft that nobody approved yet"
 }
 
 // confidence never gives a number without its reasons.
@@ -94,16 +162,30 @@ func confidence(r *store.Requirement) string {
 	return text + " (missing: " + strings.Join(missing, ", ") + ")"
 }
 
-// block shows the clauses and questions in a code block.
+// block shows the clauses, what they replace, and the questions in a code block.
 func block(number int, r *store.Requirement) string {
 	var b strings.Builder
 	for i, c := range r.Clauses {
-		b.WriteString(wrap(fmt.Sprintf("#%d.%d  ", number, i+1), c))
+		label := fmt.Sprintf("#%d.%d  ", number, i+1)
+		if slices.Contains(r.Retired, i+1) {
+			label += "RETIRED: "
+		}
+		b.WriteString(wrap(label, c))
 	}
-	if len(r.Questions) > 0 {
+	if len(r.Replaces) > 0 {
 		b.WriteString("\n")
 	}
-	for _, q := range r.Questions {
+	for _, c := range r.Replaces {
+		b.WriteString(wrap("Replaces "+c.String()+": ", c.Text))
+	}
+	questions := r.Questions
+	if r.Approved {
+		questions = nil // They were for the approver.
+	}
+	if len(questions) > 0 {
+		b.WriteString("\n")
+	}
+	for _, q := range questions {
 		b.WriteString(wrap("Question: ", q))
 	}
 	// The fence must be longer than any run of ` in the text.

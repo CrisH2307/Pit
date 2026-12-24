@@ -22,9 +22,11 @@ func view(r *store.Requirement) View {
 func TestDraftText(t *testing.T) {
 	got := Text(view(&store.Requirement{
 		ByAI: true, Clauses: []string{"One.", "Two."}, Questions: []string{"Why?"}, Present: []string{"actor", "limits"},
+		Code: "abcdefgh", Replaces: []store.Clause{{ClauseRef: domain.ClauseRef{Issue: 3, Position: 1}, Text: "Old."}},
 	}))
-	want := "<!-- pit item=12 revision=3 -->\n**Pit: DRAFT** of requirement #12\n\n```\n#12.1  One.\n#12.2  Two.\n\nQuestion: Why?\n```\n\n" +
-		"Confidence: 2 of 5 specified (missing: trigger, outcome, example)\n\nRevision 3, open"
+	want := "<!-- pit item=12 revision=3 -->\n**Pit: DRAFT** of requirement #12\n\n```\n#12.1  One.\n#12.2  Two.\n\nReplaces #3.1: Old.\n\nQuestion: Why?\n```\n\n" +
+		"Confidence: 2 of 5 specified (missing: trigger, outcome, example)\n\n" +
+		"Next: an approver writes `/pit approve abcdefgh` in a new comment, or `/pit approve abcdefgh baseline` if this already exists.\n\nRevision 3, open"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
