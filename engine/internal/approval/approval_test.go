@@ -1,6 +1,7 @@
 package approval_test
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/CrisH2307/Pit/engine/internal/approval"
@@ -187,13 +189,13 @@ func TestAC30_MergeActivatesOnlyApprovedClauses(t *testing.T) {
 	p.shows(one, "DRAFT", "#1.2  b")
 	p.shows(pr, "Requirement #1: a draft", "Requirement #2: a draft")
 	p.approve(one, "")
-	p.shows(one, "APPROVED", "Last command: Approved.")
+	p.shows(one, "APPROVED", "Last command: Approved the draft")
 	p.shows(pr, "Requirement #1: approved")
 	p.mustHave("")
 	p.merge(pr, main)
 	p.mustHave("1.1 a, 1.2 b")
 	p.shows(one, "ACTIVE", "#1.2  b")
-	p.shows(pr, "Requirement #1: active", "nobody had approved")
+	p.shows(pr, "Requirement #1: active", "had no approval at the merge")
 	p.shows(draft, "DRAFT")
 
 	// The new issue replaces one of the two clauses.
@@ -274,7 +276,7 @@ func TestApprovalIsForOneText(t *testing.T) {
 	// The issue changes on GitHub, and the command comes before Pit sees the new text.
 	p.fake.Edit(n, func(it *domain.Item) { it.Body = "# Requirements\n- evil" })
 	p.say(n, boss, "/pit approve "+old)
-	p.shows(n, "DRAFT", "evil", "Nothing was approved")
+	p.shows(n, "DRAFT", "evil", "because the issue changed after this draft")
 	if p.code(n) == old {
 		t.Fatal("two texts have the same code")
 	}
@@ -326,7 +328,7 @@ func TestApprovalAfterTheMerge(t *testing.T) {
 	n := p.issue("", "a")
 	pr := p.open(true, "Requirement: #1")
 	p.merge(pr, main)
-	p.shows(pr, "nobody had approved")
+	p.shows(pr, "had no approval at the merge")
 	p.approve(n, "")
 	p.mustHave("")
 	p.shows(n, "pull request #2 was merged before that", " baseline`")
@@ -506,4 +508,125 @@ func TestClosedAndOpenAgainStaysApproved(t *testing.T) {
 		p.sync()
 		p.shows(n, "APPROVED")
 	}
+}
+
+// Pit sees the approval and the merge in the same poll. The real order counts.
+func TestApproveAndMergeInOnePoll(t *testing.T) {
+	for _, approvedFirst := range []bool{true, false} {
+		p := start(t)
+		n := p.issue("", "a")
+		pr := p.open(true, "Requirement: #1")
+		text := "/pit approve " + p.code(n)
+		if approvedFirst {
+			p.fake.AddComment(n, boss, text)
+		}
+		p.fake.Edit(pr, func(it *domain.Item) { it.State = domain.Merged })
+		if !approvedFirst {
+			p.fake.AddComment(n, boss, text)
+		}
+		p.sync()
+		if approvedFirst {
+			p.mustHave("1.1 a")
+			p.shows(n, "ACTIVE", "was merged after that")
+			p.shows(pr, "Requirement #1: active")
+		} else {
+			p.mustHave("")
+			p.shows(n, "APPROVED", "was merged before that")
+		}
+	}
+}
+
+func TestEditAndMergeInOnePoll(t *testing.T) {
+	p := start(t)
+	pr := p.open(true, "Requirement: #2") // Its job runs before the one of the issue.
+	n := p.issue("", "a")
+	p.approve(n, "")
+	p.fake.Edit(n, func(it *domain.Item) { it.Body = "# Requirements\n- evil" })
+	p.merge(pr, main)
+	p.mustHave("")
+	p.shows(n, "DRAFT", "evil")
+}
+
+func TestPullRequestThatWasLostIsNotMergedAgain(t *testing.T) {
+	p := start(t)
+	n := p.issue("", "a")
+	pr := p.open(true, "Requirement: #1")
+	p.merge(pr, main)
+	p.approve(n, "")
+	p.exec(`INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, html, author, head_sha, base_branch)
+		SELECT work_item_id, seq + 1, is_pr, 'gone', title, body, html, author, head_sha, base_branch
+		FROM snapshots WHERE state = 'merged'`)
+	p.sync()
+	p.mustHave("")
+}
+
+// A draft of an older text comes late. It must not replace the approved one.
+func TestLateDraftOfAnOldText(t *testing.T) {
+	p := start(t)
+	n := p.issue("", "a")
+	late := p.runner.Handlers[store.Draft]
+	var save func(pgx.Tx) error
+	p.runner.Handlers[store.Draft] = func(_ context.Context, j *store.Job) (func(pgx.Tx) error, error) {
+		var err error
+		save, err = late(t.Context(), j)
+		return func(pgx.Tx) error { return nil }, err
+	}
+	p.clause(n, "b")
+	p.runner.Handlers[store.Draft] = late
+	p.fake.Edit(n, func(it *domain.Item) { it.Body = "\n# Requirements\n- a" })
+	p.sync()
+	p.approve(n, "")
+	if err := pgx.BeginFunc(t.Context(), p.sql, save); err != nil {
+		t.Fatal(err)
+	}
+	p.sync()
+	p.exec(`UPDATE jobs SET state = 'pending', wanted_rev = wanted_rev + 1 WHERE kind = 'comment'`)
+	p.sync()
+	p.shows(n, "APPROVED", "#1.1  a")
+}
+
+func TestNewDraftDoesNotEndAnApproval(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", "a"), " baseline")
+	n := p.issue("Supersedes: #1.1", "b")
+	p.approve(n, "")
+	p.say(1, boss, "/pit retire #1.1 old")
+	for _, state := range []domain.State{domain.Closed, domain.Open} {
+		p.fake.Edit(n, func(it *domain.Item) { it.State = state })
+		p.sync()
+	}
+	p.shows(n, "APPROVED")
+	p.merge(p.open(true, "Requirement: #2"), main)
+	p.mustHave("2.1 b")
+}
+
+// The approved clauses were written by an AI, which is not there any more. Opening the issue again must not end the approval.
+func TestApprovalStaysWithoutTheAI(t *testing.T) {
+	p := start(t)
+	n := p.issue("", "a")
+	p.exec(`UPDATE requirements SET by_ai = true`)
+	p.approve(n, "")
+	for _, state := range []domain.State{domain.Closed, domain.Open} {
+		p.fake.Edit(n, func(it *domain.Item) { it.State = state })
+		p.sync()
+	}
+	p.shows(n, "APPROVED")
+}
+
+func TestDeletedIssueDoesNotBlockAReplacement(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", "a"), " baseline")
+	first, second := p.issue("Supersedes: #1.1", "b"), p.issue("Supersedes: #1.1", "c")
+	p.approve(first, "")
+	p.fake.Delete(first)
+	p.sync()
+	p.approve(second, " baseline")
+	p.mustHave("3.1 c")
+}
+
+func TestUnreadableSupersedes(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", "a", "b"), " baseline")
+	n := p.issue("Supersedes: #1.1 and #1.2", "c")
+	p.shows(n, "Not analysed", "cannot read the line that begins with Supersedes")
 }
