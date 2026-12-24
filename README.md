@@ -6,22 +6,29 @@ Pit will check pull requests against approved requirements, warn early when two 
 
 ## Build and test
 
-You need Go 1.27 or newer.
+You need Go 1.27 or newer, and Docker.
 
-```
-go build -o bin/ ./...
-go test -race ./...
-./bin/engine
-```
-
-Stop the engine with Ctrl+C. Set `PIT_LOG_LEVEL` to `debug`, `info`, `warn` or `error` to change how much it logs.
-
-`compose.yml` starts Postgres for development. The engine does not use it yet.
+First start Postgres. Use only letters and digits in the password, because it becomes part of an address.
 
 ```
 echo "PIT_DB_PASSWORD=<any password>" > .env
 docker compose up -d --wait
 ```
+
+Then build, test and run:
+
+```
+source .env
+export DATABASE_URL="postgres://pit:$PIT_DB_PASSWORD@127.0.0.1:5432/pit?sslmode=disable"
+export PIT_TEST_DATABASE_URL="$DATABASE_URL"
+go build -o bin/ ./...
+go test -race ./...
+./bin/engine
+```
+
+Each test uses its own temporary schema, so tests do not change the data of the engine. Without `PIT_TEST_DATABASE_URL`, the database tests are skipped.
+
+Stop the engine with Ctrl+C. Set `PIT_LOG_LEVEL` to `debug`, `info`, `warn` or `error` to change how much it logs.
 
 ## License
 

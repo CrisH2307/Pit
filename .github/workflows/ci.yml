@@ -13,6 +13,13 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # Only this job can reach it, and it holds test data only.
+        ports: ["127.0.0.1:5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,3 +35,5 @@ jobs:
       - run: go vet ./...
       - run: go build -o bin/ ./...
       - run: go test -race ./...
+        env:
+          PIT_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable

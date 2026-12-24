@@ -21,7 +21,8 @@ Pit is a GitHub App and merge queue that checks pull requests against approved r
 
 ## Build and test
 
-Run these from the repository root. CI runs the same commands.
+Run these from the repository root. CI runs the same commands. The database tests need `PIT_TEST_DATABASE_URL`,
+see `README.md`. Without it they are skipped, so set it before you say that the tests pass.
 
 ```
 test -z "$(gofmt -l .)"
