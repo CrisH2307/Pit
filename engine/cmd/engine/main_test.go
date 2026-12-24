@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -58,6 +60,19 @@ func TestRunStopsWhenCancelled(t *testing.T) {
 	defer cancel()
 	logs := &stopAt{text: "engine started", cancel: cancel}
 	if err := run(ctx, env(vars), logs); err != nil {
+		t.Fatalf("run() = %v, want nil", err)
+	}
+	if got := logs.String(); !strings.Contains(got, "engine stopped") {
+		t.Fatalf("logs = %q", got)
+	}
+}
+
+// A signal ends the context in another way than cancel does.
+func TestCtrlCIsNotAnError(t *testing.T) {
+	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt)
+	defer stop()
+	logs := &stopAt{text: "engine started", cancel: func() { syscall.Kill(os.Getpid(), syscall.SIGINT) }}
+	if err := run(ctx, env(settings(t)), logs); err != nil {
 		t.Fatalf("run() = %v, want nil", err)
 	}
 	if got := logs.String(); !strings.Contains(got, "engine stopped") {

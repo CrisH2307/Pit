@@ -67,6 +67,7 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	defer db.Close()
 
 	// If one part cannot go on, the others stop too.
+	asked := ctx // ends when somebody stops Pit
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	var parts sync.WaitGroup
@@ -92,8 +93,8 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 
 	log.Info("engine started", "repository", gh.Repo())
 	parts.Wait()
-	if err := context.Cause(ctx); !errors.Is(err, context.Canceled) {
-		return err
+	if asked.Err() == nil {
+		return context.Cause(ctx)
 	}
 	log.Info("engine stopped")
 	return nil
