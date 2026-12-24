@@ -194,8 +194,9 @@ func current(ctx context.Context, tx pgx.Tx, repoID int64, p Poll) (map[int]stor
 
 // Change says what is new in an item.
 type Change struct {
-	Any  bool
-	Text bool // The text of an issue is new or edited, or the issue is open again.
+	Any    bool
+	Text   bool // The text of an issue is new or edited, or the issue is open again.
+	Merged bool // Pit sees for the first time that this pull request was merged.
 }
 
 // SaveItem stores what a refresh read and reports what changed. Something that was not known before is stored too,
@@ -226,7 +227,14 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 	edited := it.Title != old.item.Title || it.Body != old.item.Body
 	c.Text = !it.IsPR && (old.seq == 0 || it.State == domain.Open && old.item.State != domain.Open ||
 		edited && domain.TextHash(old.item.Title, old.item.HTML) != domain.TextHash(it.Title, it.HTML))
-	return c, insertSnapshot(ctx, tx, workItemID, old.seq+1, it)
+	c.Merged = it.State == domain.Merged && old.item.State != domain.Merged
+	if err := insertSnapshot(ctx, tx, workItemID, old.seq+1, it); err != nil {
+		return Change{}, err
+	}
+	if it.IsPR && it.State != domain.Gone && (it.State != domain.Merged || c.Merged) {
+		return c, saveLinks(ctx, tx, workItemID, domain.Links(it.HTML))
+	}
+	return c, nil
 }
 
 func insertSnapshot(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, it domain.Item) error {
