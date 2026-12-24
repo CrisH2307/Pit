@@ -18,6 +18,7 @@ const maxRefs = 20
 
 var (
 	linkLine    = regexp.MustCompile(`(?i)^requirement:\s*(.*)$`)
+	replaceWord = regexp.MustCompile(`(?i)^supersedes\b`)
 	replaceLine = regexp.MustCompile(`(?i)^supersedes:\s*(.*)$`)
 	issueRef    = regexp.MustCompile(`^#(\d{1,9})$`)
 	clauseRef   = regexp.MustCompile(`^#(\d{1,9})\.(\d{1,4})$`)
@@ -34,43 +35,62 @@ func ParseClauseRef(s string) (c ClauseRef, ok bool) {
 	return c, true
 }
 
-// Links returns the issues that a pull request names in lines like "Requirement: #12".
-func Links(html string) []int {
-	return refs(html, linkLine, func(s string) (n int, ok bool) {
-		m := issueRef.FindStringSubmatch(s)
-		if m == nil {
-			return 0, false
-		}
-		n, _ = strconv.Atoi(m[1])
-		return n, true
-	}, cmp.Compare)
-}
-
-// Replaced returns the clauses that an issue names in lines like "Supersedes: #12.2".
-func Replaced(html string) []ClauseRef {
-	return refs(html, replaceLine, ParseClauseRef, func(a, b ClauseRef) int {
-		return cmp.Or(cmp.Compare(a.Issue, b.Issue), cmp.Compare(a.Position, b.Position))
-	})
-}
-
-// refs reads the visible lines of one kind. A line can name several things. Words after them are for people.
-// It leaves out code and quotes, because an example must not count.
-func refs[T comparable](html string, line *regexp.Regexp, parse func(string) (T, bool), order func(a, b T) int) (found []T) {
+// Links returns the issues that a pull request names in lines like "Requirement: #12". A line can name several. Words
+// after them are for people. A line in code or in a quote does not count, because it can be an example.
+func Links(html string) (found []int) {
 	seen, _ := lines(html)
 	for _, l := range seen {
-		m := line.FindStringSubmatch(l.text)
-		if l.code || l.quote || m == nil {
-			continue
-		}
-		for _, word := range strings.FieldsFunc(m[1], func(r rune) bool { return r == ' ' || r == '\t' || r == ',' }) {
-			ref, ok := parse(strings.TrimSuffix(word, "."))
-			if !ok {
-				break
-			}
-			found = append(found, ref)
+		if m := linkLine.FindStringSubmatch(l.text); m != nil && !l.code && !l.quote {
+			found = append(found, read(m[1], parseIssue)...)
 		}
 	}
-	slices.SortFunc(found, order)
+	slices.Sort(found)
 	found = slices.Compact(found)
 	return found[:min(len(found), maxRefs)]
+}
+
+func parseIssue(s string) (n int, ok bool) {
+	m := issueRef.FindStringSubmatch(s)
+	if m == nil {
+		return 0, false
+	}
+	n, _ = strconv.Atoi(m[1])
+	return n, true
+}
+
+// Replaced returns the clauses that an issue names in lines like "Supersedes: #12.2". It reports false if such a line
+// has a number that Pit does not read, or if there are too many. Otherwise the old clause would stay active and nobody
+// would notice.
+func Replaced(html string) (found []ClauseRef, ok bool) {
+	seen, _ := lines(html)
+	for _, l := range seen {
+		if l.code || l.quote || !replaceWord.MatchString(l.text) {
+			continue
+		}
+		var here []ClauseRef
+		if m := replaceLine.FindStringSubmatch(l.text); m != nil {
+			here = read(m[1], ParseClauseRef)
+		}
+		if len(here) < strings.Count(l.text, "#") {
+			return nil, false
+		}
+		found = append(found, here...)
+	}
+	slices.SortFunc(found, func(a, b ClauseRef) int {
+		return cmp.Or(cmp.Compare(a.Issue, b.Issue), cmp.Compare(a.Position, b.Position))
+	})
+	found = slices.Compact(found)
+	return found, len(found) <= maxRefs
+}
+
+// read returns the numbers at the start of a text.
+func read[T any](text string, parse func(string) (T, bool)) (found []T) {
+	for _, word := range strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == '\t' || r == ',' }) {
+		ref, ok := parse(strings.TrimSuffix(word, "."))
+		if !ok {
+			break
+		}
+		found = append(found, ref)
+	}
+	return found
 }

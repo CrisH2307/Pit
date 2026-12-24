@@ -16,20 +16,29 @@ func TestLinksFromGitHub(t *testing.T) {
 
 func TestRefs(t *testing.T) {
 	for html, want := range map[string]string{
-		"<p>Supersedes: #1.2</p>":                                "[#1.2]",
-		"<p>text<br>\nsupersedes: #3.1, #1.20 #1.2 and #9.9</p>": "[#1.2 #1.20 #3.1]",
-		"<ul><li><strong>Supersedes:</strong> #1.2.</li></ul>":   "[#1.2]",
-		"<p>Supersedes: #1.2</p><p>Supersedes: #1.2, #1.3</p>":   "[#1.2 #1.3]",
-		"<p>It supersedes: #1.2</p>":                             "[]",
-		"<p>Supersedes: #12</p>":                                 "[]",
-		"<p>Supersedes: <code>#1.2</code></p>":                   "[]",
-		"<pre>Supersedes: #1.2</pre>":                            "[]",
-		"<blockquote><p>Supersedes: #1.2</p></blockquote>":       "[]",
-		"<p><!-- Supersedes: #1.2 --></p>":                       "[]",
-		"<p>Supersedes: <del>#1.2</del></p>":                     "[]",
-		"<p>Supersedes: #99999999999999999999.1</p>":             "[]",
+		"<p>Supersedes: #1.2</p>":                                  "[#1.2]",
+		"<p>text<br>\nsupersedes: #3.1, #1.20 #1.2 and #9.9</p>":   "unreadable",
+		"<ul><li><strong>Supersedes:</strong> #1.2.</li></ul>":     "[#1.2]",
+		"<p>Supersedes: #1.2</p><p>Supersedes: #1.2, #1.3</p>":     "[#1.2 #1.3]",
+		"<p>Supersedes: #3.1, #1.20 #1.2 because of the law</p>":   "[#1.2 #1.20 #3.1]",
+		"<p>Supersedes: #1.2; #1.3</p>":                            "unreadable",
+		"<p>Supersedes #1.2</p>":                                   "unreadable",
+		"<p>Supersedes: nothing</p><p>Supersedes the old plan</p>": "[]",
+		"<p>It supersedes: #1.2</p>":                               "[]",
+		"<p>Supersedes: #12</p>":                                   "unreadable",
+		"<p>Supersedes: <code>#1.2</code></p>":                     "unreadable",
+		"<pre>Supersedes: #1.2</pre>":                              "[]",
+		"<blockquote><p>Supersedes: #1.2</p></blockquote>":         "[]",
+		"<p><!-- Supersedes: #1.2 --></p>":                         "[]",
+		"<p>Supersedes: <del>#1.2</del></p>":                       "unreadable",
+		"<p>Supersedes: #99999999999999999999.1</p>":               "unreadable",
 	} {
-		if got := fmt.Sprint(Replaced(html)); got != want {
+		found, ok := Replaced(html)
+		got := fmt.Sprint(found)
+		if !ok {
+			got = "unreadable"
+		}
+		if got != want {
 			t.Errorf("%s: got %s, want %s", html, got, want)
 		}
 	}
