@@ -44,7 +44,8 @@ Write in the language of the issue.`
 // replaceWait is the wait for a clause that is not active yet.
 const replaceWait = time.Hour
 
-// Run drafts the newest text of an issue. After its clauses were active, a new text changes nothing.
+// Run drafts the newest text of an issue. A text that an approver accepted stays as it is, and after
+// its clauses were active, a new text changes nothing.
 func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Handler {
 	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
 		snap, err := db.Snapshot(ctx, j.WorkItemID)
@@ -56,13 +57,18 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		}
 		if old, _, err := db.Requirement(ctx, j.WorkItemID); err != nil {
 			return nil, err
-		} else if old != nil && old.Active {
+		} else if old != nil && (old.Active || old.Approves(domain.TextHash(snap.Title, snap.HTML))) {
 			return func(tx pgx.Tx) error { return store.Request(ctx, tx, j.WorkItemID, store.Comment) }, nil
 		}
 		text := domain.IssueText(snap.Title, snap.HTML)
 		r := store.Requirement{TextHash: domain.TextHash(snap.Title, snap.HTML)}
 		var answer ai.Answer
-		for _, ref := range domain.Replaced(snap.HTML) {
+		replaced, ok := domain.Replaced(snap.HTML)
+		if !ok {
+			r.Reason = "Pit cannot read the line that begins with Supersedes. Write it like `Supersedes: #12.1, #12.2`, with at most 20 clauses"
+			replaced = nil
+		}
+		for _, ref := range replaced {
 			c, err := db.ActiveClause(ctx, j.WorkItemID, ref)
 			if err != nil {
 				return nil, err

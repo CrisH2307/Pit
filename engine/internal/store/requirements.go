@@ -93,10 +93,17 @@ func (s *Store) Requirement(ctx context.Context, workItemID int64) (r *Requireme
 }
 
 // SaveRequirement stores a new revision. If it says the same as the newest one, that one stays, together with its
-// code and its approval, and the result is false. It must run inside Finish.
+// code and its approval, and the result is false. The same holds if the text has an approval already, or if the text
+// is not the newest one any more. It must run inside Finish.
 func SaveRequirement(ctx context.Context, tx pgx.Tx, workItemID int64, r Requirement) (isNew bool, err error) {
+	if err := LockClauses(ctx, tx); err != nil {
+		return false, err
+	}
+	if same, err := SameText(ctx, tx, workItemID, &r, nil); err != nil || !same {
+		return false, err
+	}
 	old, err := requirement(ctx, tx, workItemID)
-	if err != nil || old != nil && (old.Active || old.says(r)) {
+	if err != nil || old != nil && (old.Active || old.Approves(r.TextHash) || old.says(r)) {
 		return false, err
 	}
 	var code *string
@@ -124,6 +131,9 @@ func SaveRequirement(ctx context.Context, tx pgx.Tx, workItemID int64, r Require
 	}
 	return true, nil
 }
+
+// Approves reports if an approver accepted this text. Then a new draft cannot change what they accepted.
+func (r *Requirement) Approves(textHash string) bool { return r.Approved && r.TextHash == textHash }
 
 // says reports if two requirements have the same content.
 func (r *Requirement) says(o Requirement) bool {
