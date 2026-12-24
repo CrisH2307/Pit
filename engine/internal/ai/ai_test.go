@@ -29,9 +29,13 @@ const word = "visibletext" // stands for the AI key
 type server struct {
 	*testing.T
 	*Client
-	sql    *pgxpool.Pool
-	logs   *bytes.Buffer
-	calls  atomic.Int32
+	sql   *pgxpool.Pool
+	logs  *bytes.Buffer
+	calls atomic.Int32
+
+	private    bool
+	privateErr error
+
 	mu     sync.Mutex
 	answer func(w http.ResponseWriter, r *http.Request)
 }
@@ -84,7 +88,7 @@ func start(t *testing.T, budget float64) *server {
 	one := 1.0
 	s.Client = New(policy.AI{Address: web.URL + "/v1/", MonthlyBudget: &budget, Models: []policy.Model{{
 		Name: "m", Answers: []string{"m-2026"}, InputPrice: &one, OutputPrice: &one, MaxOutputTokens: 1000,
-	}}}, word, db, log)
+	}}}, word, func(context.Context) (bool, error) { return s.private, s.privateErr }, db, log)
 	return s
 }
 
@@ -336,9 +340,25 @@ func TestSameTextIsStillRunning(t *testing.T) {
 	}
 }
 
+func TestPrivateRepositoryNeedsPermission(t *testing.T) {
+	s := start(t, 5)
+	s.private = true
+	if a := s.ask(question(1, "hello")); a.Output != "" || !strings.Contains(a.Reason, "private") || s.calls.Load() != 0 {
+		t.Fatalf("answer = %+v, %d calls", a, s.calls.Load())
+	}
+	s.privateErr = errors.New("GitHub is away")
+	if _, err := s.Ask(t.Context(), question(1, "hello")); err == nil || s.calls.Load() != 0 {
+		t.Fatalf("error = %v, %d calls", err, s.calls.Load())
+	}
+	s.rules.PrivateRepositories = true
+	if a := s.ask(question(1, "hello")); a.Output == "" {
+		t.Fatalf("answer = %+v", a)
+	}
+}
+
 func TestKeyWithALineBreak(t *testing.T) {
 	s := start(t, 5)
-	s.Client = New(s.rules, word+"\n", s.Store, s.Log)
+	s.Client = New(s.rules, word+"\n", s.Client.private, s.Store, s.Log)
 	if a := s.ask(question(1, "hello")); a.Output == "" {
 		t.Fatalf("answer = %+v", a)
 	}

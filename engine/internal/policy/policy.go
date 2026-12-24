@@ -25,6 +25,8 @@ type AI struct {
 	Address       string   `json:"address"` // OpenAI-compatible, for example https://example.com/v1
 	Models        []Model  `json:"models"`
 	MonthlyBudget *float64 `json:"monthly_budget"`
+	// The owner allows that text from a private repository goes to this provider.
+	PrivateRepositories bool `json:"private_repositories"`
 }
 
 // Model is a model that Pit may ask. The prices have no default. A forgotten price would look like a free model.

@@ -38,14 +38,16 @@ type Client struct {
 	Log   *slog.Logger
 	Time  time.Duration // the longest time for one call
 
-	rules policy.AI
-	key   string
-	http  *http.Client
+	private func(context.Context) (bool, error)
+	rules   policy.AI
+	key     string
+	http    *http.Client
 }
 
-// New needs a policy that was loaded with policy.Load. The key may be empty for a server that needs none.
-func New(rules policy.AI, key string, db *store.Store, log *slog.Logger) *Client {
-	return &Client{Store: db, Log: log, Time: callTime, rules: rules, key: strings.TrimSpace(key), http: &http.Client{
+// New needs a policy that was loaded with policy.Load. The key may be empty for a server that needs none. private
+// reports if the text comes from a private repository.
+func New(rules policy.AI, key string, private func(context.Context) (bool, error), db *store.Store, log *slog.Logger) *Client {
+	return &Client{Store: db, Log: log, Time: callTime, private: private, rules: rules, key: strings.TrimSpace(key), http: &http.Client{
 		// A redirect could send the key and the text to another server.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -73,9 +75,16 @@ type message struct {
 	Content string `json:"content"`
 }
 
-// Ask returns the stored answer if there is one. Otherwise it calls the model. An error is about the database, or
-// means that Pit is stopping. Everything that goes wrong with the AI is an Answer with a reason.
+// Ask returns the stored answer if there is one. Otherwise it calls the model. An error is about the database
+// or GitHub, or means that Pit is stopping. Everything that goes wrong with the AI is an Answer with a reason.
 func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
+	if !c.rules.PrivateRepositories {
+		if private, err := c.private(ctx); err != nil {
+			return Answer{}, err
+		} else if private {
+			return Answer{Reason: "the repository is private, and the policy file does not allow to send its text to the AI"}, nil
+		}
+	}
 	model := c.rules.Models[0]
 	body, err := json.Marshal(map[string]any{
 		"model":           model.Name,

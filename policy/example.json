@@ -11,6 +11,7 @@
         "max_output_tokens": 2000
       }
     ],
-    "monthly_budget": 5
+    "monthly_budget": 5,
+    "private_repositories": false
   }
 }
