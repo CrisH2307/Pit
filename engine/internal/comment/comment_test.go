@@ -201,6 +201,7 @@ func TestAC12_CrashAtEachStep(t *testing.T) {
 					return true
 				})
 				p.work(true)
+				p.mustHaveOne(n)
 				p.fake.Fault(nil)
 				p.fake.Edit(n, title("two"))
 				p.poll()
@@ -255,11 +256,14 @@ func TestAC12_OldWorkerWritesLate(t *testing.T) {
 			p.mustHaveOne(n)
 			close(release)
 			old.Wait()
+			first := p.mine(n)[0].ID
 			if own := p.mine(n); method == http.MethodPost && len(own) < 2 {
 				t.Fatalf("the late write did not happen: %+v", own)
 			}
 			p.work(true)
-			p.mustHaveOne(n)
+			if c := p.mustHaveOne(n); c.ID != first {
+				t.Fatalf("Pit kept comment %d, want the oldest one, %d", c.ID, first)
+			}
 		})
 	}
 }
@@ -302,6 +306,98 @@ func TestCommentDeletedDuringTheEdit(t *testing.T) {
 	p.mustHaveOne(n)
 }
 
+func TestNewCommentIsVisibleLate(t *testing.T) {
+	p := start(t, githubtest.New(t))
+	p.poll()
+	n := p.fake.Open("one", false)
+	p.poll()
+	p.fake.Before(func(r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments") {
+			p.fake.DelayComments(1)
+		}
+	})
+	p.work(true)
+	p.mustHaveOne(n)
+	if w := p.writes(); w != 1 {
+		t.Fatalf("Pit wrote %d times, want 1", w)
+	}
+}
+
+// If Pit cannot recognise its own comments, it must stop and not write one after the other.
+func TestUnknownOwnName(t *testing.T) {
+	p := start(t, githubtest.New(t))
+	p.poll()
+	n := p.fake.Open("one", false)
+	p.poll()
+	p.fake.WriteAs("another-name[bot]")
+	p.work(true)
+	if all := p.fake.Comments(n); len(all) != 1 {
+		t.Fatalf("Pit wrote %d comments, want 1", len(all))
+	}
+}
+
+func TestCheckIsRequestedEvenIfTheJobFailsAfterTheWrite(t *testing.T) {
+	p := start(t, githubtest.New(t))
+	p.poll()
+	p.fake.Open("one", false)
+	p.poll()
+	p.once() // refresh
+	wrote := false
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if wrote {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+		wrote = wrote || r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/1/comments")
+		return wrote && r.Method == http.MethodGet
+	})
+	p.once()
+	var n int
+	if err := p.sql.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE kind = 'check' AND state = 'pending'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if !wrote || n != 1 {
+		t.Fatalf("wrote: %v, check jobs: %d, want 1", wrote, n)
+	}
+}
+
+// Two engines with separate databases are not supported, but they must not write forever.
+func TestTwoEnginesComeToRest(t *testing.T) {
+	fake := githubtest.New(t)
+	a, b := start(t, fake), start(t, fake)
+	a.poll()
+	b.poll()
+	n := fake.Open("one", false)
+	for i := range 3 {
+		fake.Edit(n, title(fmt.Sprint(i)))
+		a.poll()
+		a.work(true)
+	}
+	b.poll()
+	b.work(true)
+	writes := a.writes()
+	for range 5 {
+		for _, p := range []*pit{a, b} {
+			p.exec(`UPDATE jobs SET state = 'pending', wanted_rev = wanted_rev + 1 WHERE kind = 'check'`)
+			p.work(true)
+		}
+	}
+	if more := a.writes() - writes; more != 0 {
+		t.Fatalf("two engines wrote %d more times without a change", more)
+	}
+}
+
+func TestStrangeRevisionIsRepaired(t *testing.T) {
+	for _, revision := range []string{"2147483647", "99999999999999999999"} {
+		p := start(t, githubtest.New(t))
+		p.poll()
+		n := p.fake.Open("one", false)
+		p.fake.AddComment(n, githubtest.Bot, "<!-- pit item=1 revision="+revision+" -->\nedited by a person")
+		p.poll()
+		p.work(true)
+		p.mustHaveOne(n)
+	}
+}
+
 func second(t *testing.T, p *pit) *jobs.Runner {
 	gh, err := github.New(p.fake.URL, githubtest.AppID, githubtest.Key(), githubtest.Repo)
 	if err != nil {
@@ -332,8 +428,8 @@ func TestAC12_LostDatabase(t *testing.T) {
 	p.poll()
 	p.work(true)
 	after := p.mustHaveOne(n)
-	if after.ID != before.ID || !strings.Contains(after.Body, "revision=4") {
-		t.Fatalf("got %+v, want the same comment with a higher revision than %+v", after, before)
+	if after.ID != before.ID || !strings.Contains(after.Body, "revision=3 ") {
+		t.Fatalf("got %+v, want the same comment, and a revision that does not go back from %+v", after, before)
 	}
 }
 

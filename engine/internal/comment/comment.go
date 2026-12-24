@@ -29,7 +29,8 @@ type GitHub interface {
 }
 
 const (
-	// writeTime is the lease time that must be left before a write. A write takes at most about 11 seconds.
+	// writeTime is the lease time that must be left before a write. The runner also stops each job before its
+	// lease ends.
 	writeTime = 15 * time.Second
 	// checkAfter is longer than a lease, so every worker that had the job before has stopped.
 	checkAfter = store.Lease + 30*time.Second
@@ -47,23 +48,20 @@ func Write(gh GitHub, db *store.Store) jobs.Handler {
 			return func(pgx.Tx) error { return nil }, nil
 		}
 		wrote, higher, err := converge(ctx, gh, snap, func() error {
-			ok, err := db.Holds(ctx, j, writeTime)
-			if err == nil && !ok {
-				err = store.ErrStale
-			}
-			return err
+			return db.BeforeWrite(ctx, j, writeTime, checkAfter)
 		})
 		if err != nil {
 			return nil, err
 		}
 		return func(tx pgx.Tx) error {
 			if higher > 0 {
-				if err := store.Renumber(ctx, tx, j.WorkItemID, higher+1); err != nil {
+				// Not higher+1. Two engines with separate databases would then raise the number forever.
+				if err := store.Renumber(ctx, tx, j.WorkItemID, higher); err != nil {
 					return err
 				}
 				return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 			}
-			if wrote {
+			if wrote { // Count the wait from the end of the job.
 				return store.RequestLater(ctx, tx, j.WorkItemID, store.Check, checkAfter)
 			}
 			return nil
@@ -71,9 +69,10 @@ func Write(gh GitHub, db *store.Store) jobs.Handler {
 	}
 }
 
-// Check asks for another look at a comment. If all is well, that look writes nothing and the work ends.
+// Check asks for another look at a comment. If all is well, that look writes nothing and the work ends. A comment
+// job that stopped as failed stays stopped. Otherwise a comment that GitHub refuses would be tried forever.
 func Check(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
-	return func(tx pgx.Tx) error { return store.Request(ctx, tx, j.WorkItemID, store.Comment) }, nil
+	return func(tx pgx.Tx) error { return store.RequestUnlessFailed(ctx, tx, j.WorkItemID, store.Comment) }, nil
 }
 
 // converge looks at GitHub and repairs one thing, until a look finds nothing to repair. If GitHub shows a higher
@@ -126,6 +125,9 @@ func converge(ctx context.Context, gh GitHub, snap store.Snapshot, mayWrite func
 
 var markerLine = regexp.MustCompile(`^<!-- pit item=(\d+) revision=(\d+) -->`)
 
+// maxRevision is more than Pit can reach. A higher one was typed by a person.
+const maxRevision = 1_000_000_000
+
 // marker reads the hidden first line of a comment. The item is 0 if there is none.
 func marker(body string) (item, revision int) {
 	m := markerLine.FindStringSubmatch(body)
@@ -133,7 +135,10 @@ func marker(body string) (item, revision int) {
 		return 0, 0
 	}
 	item, _ = strconv.Atoi(m[1])
-	revision, _ = strconv.Atoi(m[2])
+	revision, err := strconv.Atoi(m[2])
+	if err != nil || revision > maxRevision {
+		revision = 0 // The text is then wrong and gets repaired.
+	}
 	return item, revision
 }
 

@@ -69,13 +69,35 @@ func RequestLater(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind, w
 	return err
 }
 
-// Holds reports whether a job still belongs to this claim, and will for the given time.
-func (s *Store) Holds(ctx context.Context, j *Job, during time.Duration) (ok bool, err error) {
-	err = s.pool.QueryRow(ctx, `
-		SELECT EXISTS (SELECT FROM jobs
-			WHERE id = $1 AND token = $2 AND state = 'running' AND lease_until > now() + $3)`,
-		j.ID, j.Token, during).Scan(&ok)
-	return ok, err
+// RequestUnlessFailed asks for work, but does not give a failed job a new start.
+func RequestUnlessFailed(ctx context.Context, tx pgx.Tx, workItemID int64, kind Kind) error {
+	var failed bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM jobs WHERE work_item_id = $1 AND kind = $2 AND state = 'failed')`,
+		workItemID, kind).Scan(&failed)
+	if err != nil || failed {
+		return err
+	}
+	return Request(ctx, tx, workItemID, kind)
+}
+
+// BeforeWrite must be called just before a job changes something outside the database. It returns ErrStale if
+// the job does not belong to this claim for the given time. It also requests a check for later, so the check
+// happens even if the worker stops right after the write.
+func (s *Store) BeforeWrite(ctx context.Context, j *Job, during, checkAfter time.Duration) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var ok bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT FROM jobs
+				WHERE id = $1 AND token = $2 AND state = 'running' AND lease_until > now() + $3)`,
+			j.ID, j.Token, during).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrStale
+		}
+		return RequestLater(ctx, tx, j.WorkItemID, Check, checkAfter)
+	})
 }
 
 // Claim takes the job of the given kinds that has waited longest. It returns nil if there is nothing to do.
