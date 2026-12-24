@@ -670,4 +670,48 @@ func TestOnlyANewTextOfAnIssueNeedsADraft(t *testing.T) {
 	drafts(2)
 	p.fake.Edit(1, func(it *domain.Item) { it.Title = "old, but edited" })
 	drafts(3)
+	p.fake.Edit(n, func(it *domain.Item) { it.State = domain.Open })
+	drafts(4) // A setting can have changed while it was closed.
+}
+
+// The draft of the old text can wait for the budget of the next day. The new text must not wait with it.
+func TestNewTextDoesNotWait(t *testing.T) {
+	p := start(t)
+	p.poll(true)
+	n := p.fake.Open("new", false)
+	p.poll(false)
+	p.work()
+	p.exec(`UPDATE jobs SET state = 'pending', run_after = now() + interval '1 day' WHERE kind = 'draft'`)
+	p.fake.Edit(n, func(it *domain.Item) { it.Title = "other" })
+	p.poll(false)
+	if worked, err := p.runner.Once(t.Context()); !worked || err != nil {
+		t.Fatal(worked, err)
+	}
+	if p.count(`SELECT count(*) FROM jobs WHERE kind = 'draft' AND run_after <= now()`) != 1 {
+		t.Fatal("the new text waits")
+	}
+}
+
+// GitHub can change how it shows a text. A new name of the author is not a change of the item either.
+func TestWhatIsNoEdit(t *testing.T) {
+	p := start(t)
+	n := p.fake.Open("one", false)
+	p.fake.Edit(n, func(it *domain.Item) { it.Body = "text" })
+	p.poll(true)
+	p.fake.Edit(n, func(it *domain.Item) { it.Author = "renamed" })
+	p.poll(true)
+	p.work()
+	if p.count(`SELECT count(*) FROM jobs WHERE kind <> 'refresh'`) != 0 {
+		t.Fatal("a new name of the author starts work")
+	}
+	p.fake.Edit(n, func(it *domain.Item) { it.Title = "two" })
+	p.poll(true)
+	p.work()
+	p.exec(`UPDATE snapshots SET html = '<p>older look</p>'`)
+	p.exec(`UPDATE jobs SET state = 'pending', wanted_rev = wanted_rev + 1 WHERE kind = 'refresh'`)
+	before := p.count(`SELECT count(*) FROM snapshots`)
+	p.work()
+	if p.count(`SELECT count(*) FROM snapshots`) != before {
+		t.Fatal("the same text is stored again")
+	}
 }
