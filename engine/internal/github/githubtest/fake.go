@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,6 +43,17 @@ type item struct {
 	updated time.Time
 }
 
+// Bot is the name under which the App writes.
+const Bot = "pit-test[bot]"
+
+// Comment is a comment on an issue or pull request.
+type Comment struct {
+	ID     int64
+	Item   int
+	Author string
+	Body   string
+}
+
 // Server holds the state. Its methods are safe for use by many goroutines.
 type Server struct {
 	URL string
@@ -52,13 +64,16 @@ type Server struct {
 	next   int
 	fault  func(w http.ResponseWriter, r *http.Request) bool // true: the request was answered
 	before func(r *http.Request)                             // runs before a request, without the lock
-	tokens int
-	seen   []string
+	tokens map[string]bool                                   // the valid ones
+
+	comments []Comment // oldest first
+	nextID   int64
+	seen     []string
 }
 
 // New starts a server. Its clock is far away from the local one.
 func New(t *testing.T) *Server {
-	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}}
+	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}, tokens: map[string]bool{}}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
@@ -104,6 +119,39 @@ func (s *Server) Delete(number int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.items, number)
+}
+
+// AddComment writes a comment as somebody.
+func (s *Server) AddComment(number int, author, body string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.addComment(number, author, body)
+}
+
+func (s *Server) addComment(number int, author, body string) int64 {
+	s.nextID++
+	s.comments = append(s.comments, Comment{s.nextID, number, author, body})
+	s.touch(s.items[number])
+	return s.nextID
+}
+
+// RemoveComment deletes a comment, as a maintainer can do.
+func (s *Server) RemoveComment(id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.comments = slices.DeleteFunc(s.comments, func(c Comment) bool { return c.ID == id })
+}
+
+// Comments returns all comments on an item, oldest first.
+func (s *Server) Comments(number int) (list []Comment) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.comments {
+		if c.Item == number {
+			list = append(list, c)
+		}
+	}
+	return list
 }
 
 // Items returns the current content of everything, ordered by number.
@@ -163,14 +211,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.fault != nil && s.fault(w, r) {
 		return
 	}
+	s.Do(w, r)
+}
+
+// Do handles a request without faults. Only a Fault may call it, because the lock is held there.
+func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 	const repo = "/repos/" + Repo
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+repo+"/installation", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, map[string]any{"id": 7})
 	})
 	mux.HandleFunc("POST /app/installations/7/access_tokens", func(w http.ResponseWriter, r *http.Request) {
-		s.tokens++
-		answer(w, 201, map[string]any{"token": s.token()})
+		token := sha()
+		s.tokens[token] = true
+		answer(w, 201, map[string]any{"token": token})
 	})
 	mux.HandleFunc("GET "+repo, s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, map[string]any{"full_name": Repo})
@@ -191,21 +245,84 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(w, 404, map[string]any{"message": "Not Found"})
 	}))
+	mux.HandleFunc("GET /app", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, map[string]any{"slug": strings.TrimSuffix(Bot, "[bot]")})
+	})
+	mux.HandleFunc("GET "+repo+"/issues/{number}/comments", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		it := s.find(r)
+		if it == nil {
+			answer(w, 404, map[string]any{"message": "Not Found"})
+			return
+		}
+		s.listComments(w, r, func(c Comment) bool { return c.Item == it.Number })
+	}))
+	mux.HandleFunc("GET "+repo+"/issues/comments", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		s.listComments(w, r, func(Comment) bool { return true })
+	}))
+	mux.HandleFunc("POST "+repo+"/issues/{number}/comments", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		it := s.find(r)
+		if it == nil {
+			answer(w, 404, map[string]any{"message": "Not Found"})
+			return
+		}
+		answer(w, 201, map[string]any{"id": s.addComment(it.Number, Bot, body(r))})
+	}))
+	mux.HandleFunc("PATCH "+repo+"/issues/comments/{id}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		if i := s.ownComment(r); i >= 0 {
+			s.comments[i].Body = body(r)
+			s.touch(s.items[s.comments[i].Item])
+			answer(w, 200, map[string]any{})
+			return
+		}
+		answer(w, 404, map[string]any{"message": "Not Found"})
+	}))
+	mux.HandleFunc("DELETE "+repo+"/issues/comments/{id}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		if i := s.ownComment(r); i >= 0 {
+			s.comments = slices.Delete(s.comments, i, i+1)
+			w.WriteHeader(204)
+			return
+		}
+		answer(w, 404, map[string]any{"message": "Not Found"})
+	}))
 	mux.ServeHTTP(w, r)
 }
 
-func (s *Server) token() string { return fmt.Sprintf("token-%d", s.tokens) }
+func body(r *http.Request) string {
+	var in struct{ Body string }
+	json.NewDecoder(r.Body).Decode(&in)
+	return in.Body
+}
 
-// RevokeToken makes the current token invalid.
-func (s *Server) RevokeToken() {
+func (s *Server) ownComment(r *http.Request) int {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return slices.IndexFunc(s.comments, func(c Comment) bool { return c.ID == id && c.Author == Bot })
+}
+
+func (s *Server) listComments(w http.ResponseWriter, r *http.Request, want func(Comment) bool) {
+	var list []Comment
+	for _, c := range s.comments {
+		if want(c) {
+			list = append(list, c)
+		}
+	}
+	page(w, r, s.URL, list, func(c Comment) any {
+		return map[string]any{
+			"id": c.ID, "body": c.Body, "user": map[string]any{"login": c.Author},
+			"issue_url": fmt.Sprintf("%s/repos/%s/issues/%d", s.URL, Repo, c.Item),
+		}
+	})
+}
+
+// RevokeTokens makes all tokens invalid.
+func (s *Server) RevokeTokens() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.tokens++
+	clear(s.tokens)
 }
 
 func (s *Server) signedIn(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.tokens == 0 || r.Header.Get("Authorization") != "Bearer "+s.token() {
+		if !s.tokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")] {
 			answer(w, 401, map[string]any{"message": "Bad credentials"})
 			return
 		}
@@ -250,7 +367,7 @@ func (s *Server) listPulls(w http.ResponseWriter, r *http.Request) {
 	page(w, r, s.URL, list, pull)
 }
 
-func page(w http.ResponseWriter, r *http.Request, base string, list []*item, show func(*item) any) {
+func page[T any](w http.ResponseWriter, r *http.Request, base string, list []T, show func(T) any) {
 	q := r.URL.Query()
 	n, _ := strconv.Atoi(q.Get("page"))
 	n = max(n, 1)
