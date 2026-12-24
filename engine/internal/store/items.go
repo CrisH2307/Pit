@@ -1,0 +1,218 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/CrisH2307/Pit/engine/internal/domain"
+)
+
+// Repo is the repository that Pit watches.
+type Repo struct {
+	ID       int64
+	PolledAt time.Time // Zero until the first scan is finished.
+}
+
+// Repo returns the row for a repository and creates it if needed.
+func (s *Store) Repo(ctx context.Context, fullName string) (Repo, error) {
+	var r Repo
+	var polled *time.Time
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO repos (full_name) VALUES (lower($1))
+		ON CONFLICT (full_name) DO UPDATE SET full_name = excluded.full_name
+		RETURNING id, polled_at`, fullName).Scan(&r.ID, &polled)
+	if err != nil {
+		return Repo{}, fmt.Errorf("read repository %s: %w", fullName, err)
+	}
+	if polled != nil {
+		r.PolledAt = *polled
+	}
+	return r, nil
+}
+
+// Poll is what one look at GitHub found.
+type Poll struct {
+	At    time.Time // GitHub's time from before the look
+	Items []domain.Item
+	Heads map[int]string // the head SHA of every open pull request
+	Full  bool           // Items holds everything, so an item that is missing may be gone.
+}
+
+// SavePoll compares a poll with the database and requests a refresh for each difference. The first poll of a
+// repository only records what is there. All of it is one transaction, so a crash repeats work and skips nothing.
+func (s *Store) SavePoll(ctx context.Context, repoID int64, p Poll) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var first bool
+		if err := tx.QueryRow(ctx,
+			`SELECT polled_at IS NULL FROM repos WHERE id = $1 FOR UPDATE`, repoID).Scan(&first); err != nil {
+			return err
+		}
+		if first && !p.Full {
+			return errors.New("the first poll must be a full one")
+		}
+		known, err := current(ctx, tx, repoID, p)
+		if err != nil {
+			return err
+		}
+		found := map[int]bool{}
+		for _, seen := range p.Items {
+			found[seen.Number] = true
+			old, ok := known[seen.Number]
+			if ok && old.item.Same(seen) {
+				continue
+			}
+			id, err := workItem(ctx, tx, repoID, seen.Number)
+			if err != nil {
+				return err
+			}
+			if first && !ok {
+				err = insertSnapshot(ctx, tx, id, 1, seen)
+			} else {
+				err = Request(ctx, tx, id, Refresh)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		for number, old := range known {
+			if found[number] {
+				continue
+			}
+			head, open := p.Heads[number]
+			pushed := open && head != old.item.HeadSHA
+			missing := p.Full && old.item.State != domain.Gone
+			if pushed || missing {
+				if err := Request(ctx, tx, old.id, Refresh); err != nil {
+					return err
+				}
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE repos SET polled_at = $2 WHERE id = $1`, repoID, p.At)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("save a poll: %w", err)
+	}
+	return nil
+}
+
+type stored struct {
+	id   int64
+	seq  int
+	item domain.Item
+}
+
+const selectCurrent = `
+	SELECT DISTINCT ON (w.id) w.id, s.seq, w.number, s.is_pr, s.state, s.title, s.body, s.head_sha
+	FROM work_items w JOIN snapshots s ON s.work_item_id = w.id
+	WHERE %s ORDER BY w.id, s.seq DESC`
+
+func scanStored(row pgx.CollectableRow) (st stored, err error) {
+	i := &st.item
+	err = row.Scan(&st.id, &st.seq, &i.Number, &i.IsPR, &i.State, &i.Title, &i.Body, &i.HeadSHA)
+	return st, err
+}
+
+// current returns the newest snapshot of the items that a poll can say something about, by number.
+func current(ctx context.Context, tx pgx.Tx, repoID int64, p Poll) (map[int]stored, error) {
+	var numbers []int // nil means all
+	if !p.Full {
+		numbers = slices.Collect(maps.Keys(p.Heads))
+		for _, it := range p.Items {
+			numbers = append(numbers, it.Number)
+		}
+		if numbers == nil {
+			return nil, nil
+		}
+	}
+	rows, err := tx.Query(ctx, fmt.Sprintf(selectCurrent, "w.repo_id = $1 AND ($2::int[] IS NULL OR w.number = ANY($2))"), repoID, numbers)
+	if err != nil {
+		return nil, err
+	}
+	list, err := pgx.CollectRows(rows, scanStored)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[int]stored, len(list))
+	for _, st := range list {
+		known[st.item.Number] = st
+	}
+	return known, nil
+}
+
+// SaveItem stores what a refresh read. It adds a snapshot only if the content changed, and reports that.
+// It must run inside Finish, so that only the current worker can save.
+func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) (changed bool, err error) {
+	rows, err := tx.Query(ctx, fmt.Sprintf(selectCurrent, "w.id = $1"), workItemID)
+	if err != nil {
+		return false, err
+	}
+	old, err := pgx.CollectExactlyOneRow(rows, scanStored)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	if err == nil && it.State == domain.Gone {
+		// Keep what the item was. Only its state is new.
+		was := old.item
+		was.State = domain.Gone
+		it = was
+	}
+	if err == nil && old.item == it {
+		return false, nil
+	}
+	return true, insertSnapshot(ctx, tx, workItemID, old.seq+1, it)
+}
+
+func insertSnapshot(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, it domain.Item) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, head_sha)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		workItemID, seq, it.IsPR, it.State, it.Title, it.Body, it.HeadSHA)
+	if err != nil {
+		return fmt.Errorf("save a snapshot of item %d: %w", it.Number, err)
+	}
+	return nil
+}
+
+// workItem returns the row for an issue or pull request and creates it if needed.
+func workItem(ctx context.Context, tx pgx.Tx, repoID int64, number int) (id int64, err error) {
+	err = tx.QueryRow(ctx, `
+		INSERT INTO work_items (repo_id, number) VALUES ($1, $2)
+		ON CONFLICT (repo_id, number) DO UPDATE SET number = excluded.number
+		RETURNING id`, repoID, number).Scan(&id)
+	return id, err
+}
+
+// Number returns the issue or pull request number of a job's item.
+func (s *Store) Number(ctx context.Context, workItemID int64) (n int, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT number FROM work_items WHERE id = $1`, workItemID).Scan(&n)
+	return n, err
+}
+
+// SaveDelivery records a webhook and requests a refresh, in one transaction. A repeated delivery does nothing.
+// Number is 0 if the event is not about an issue or pull request.
+func (s *Store) SaveDelivery(ctx context.Context, repoID int64, deliveryID, event string, number int) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO deliveries (id, event, item_number) VALUES ($1, $2, nullif($3, 0))
+			ON CONFLICT DO NOTHING`, deliveryID, event, number)
+		if err != nil || tag.RowsAffected() == 0 || number == 0 {
+			return err
+		}
+		id, err := workItem(ctx, tx, repoID, number)
+		if err != nil {
+			return err
+		}
+		return Request(ctx, tx, id, Refresh)
+	})
+	if err != nil {
+		return fmt.Errorf("save webhook delivery %s: %w", deliveryID, err)
+	}
+	return nil
+}
