@@ -18,6 +18,8 @@ type line struct {
 	first bool // the first line of its list item
 	code  bool // in a code block
 	quote bool
+	note  bool   // It names a footnote.
+	foot  bool   // It is a footnote.
 	refs  string // addresses of pictures and links. A reader does not see them, but they are part of the text.
 }
 
@@ -45,7 +47,7 @@ func lines(html string) (found []line, err error) {
 		level, items, lists, quotes int
 		pre, hidden                 int
 		notes                       int // depth inside the footnotes at the end
-		first, noteLink             bool
+		first, note, noteLink       bool
 		item                        []int // the numbers of the open list items
 	)
 	end := func() {
@@ -59,8 +61,9 @@ func lines(html string) (found []line, err error) {
 		if s == "" {
 			return
 		}
-		l := line{text: s, level: level, depth: lists, first: first, code: pre > 0, quote: quotes > 0, refs: refs.String()}
+		l := line{text: s, level: level, depth: lists, first: first, code: pre > 0, quote: quotes > 0, note: note, foot: notes > 0, refs: refs.String()}
 		refs.Reset()
+		note = false
 		if len(item) > 0 {
 			l.item = item[0]
 		}
@@ -80,7 +83,7 @@ func lines(html string) (found []line, err error) {
 		case xml.StartElement:
 			name := t.Name.Local
 			if hidden > 0 || name == "script" || name == "style" || name == "svg" ||
-				attribute(t, "hidden") != nil || attribute(t, "data-footnote-backref") != nil {
+				attribute(t, "hidden") != nil || attribute(t, "data-footnote-backref") != nil || screenReader(t) {
 				hidden++
 				continue
 			}
@@ -114,9 +117,15 @@ func lines(html string) (found []line, err error) {
 				}
 				text.WriteString("]")
 				refs.WriteString(address(t, "data-canonical-src", "src") + " ")
+			case "video":
+				text.WriteString("[video]")
+				refs.WriteString(address(t, "data-canonical-src", "src") + " ")
+			case "source": // another picture, for example for a dark screen
+				refs.WriteString(address(t, "data-canonical-src", "srcset", "src") + " ")
 			case "a":
 				if noteLink = attribute(t, "data-footnote-ref") != nil; noteLink {
 					text.WriteString("[")
+					note = true
 				}
 				refs.WriteString(address(t, "href") + " ")
 			case "sup":
@@ -199,12 +208,19 @@ func address(t xml.StartElement, names ...string) string {
 			continue
 		}
 		short, _, _ := strings.Cut(*a, "?")
-		if name == "src" || strings.HasPrefix(short, "https://private-user-images.githubusercontent.com/") {
+		if name == "src" || name == "srcset" || strings.HasPrefix(short, "https://private-user-images.githubusercontent.com/") {
 			return short
 		}
 		return *a
 	}
 	return ""
+}
+
+// screenReader reports if GitHub shows an element only to screen readers, for example the heading "Footnotes". People
+// cannot use this in an issue, because GitHub removes their classes.
+func screenReader(t xml.StartElement) bool {
+	class := attribute(t, "class")
+	return class != nil && slices.Contains(strings.Fields(*class), "sr-only")
 }
 
 // blocks start a new line.
