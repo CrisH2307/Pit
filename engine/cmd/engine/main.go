@@ -15,10 +15,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/CrisH2307/Pit/engine/internal/command"
 	"github.com/CrisH2307/Pit/engine/internal/comment"
 	"github.com/CrisH2307/Pit/engine/internal/github"
 	"github.com/CrisH2307/Pit/engine/internal/intake"
 	"github.com/CrisH2307/Pit/engine/internal/jobs"
+	"github.com/CrisH2307/Pit/engine/internal/policy"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
 
@@ -42,7 +44,7 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: level}))
 
-	for _, name := range []string{"DATABASE_URL", "PIT_APP_ID", "PIT_PRIVATE_KEY_FILE", "PIT_REPO"} {
+	for _, name := range []string{"DATABASE_URL", "PIT_APP_ID", "PIT_PRIVATE_KEY_FILE", "PIT_REPO", "PIT_POLICY_FILE"} {
 		if getenv(name) == "" {
 			return fmt.Errorf("%s is not set", name)
 		}
@@ -50,6 +52,10 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	key, err := os.ReadFile(getenv("PIT_PRIVATE_KEY_FILE"))
 	if err != nil {
 		return fmt.Errorf("PIT_PRIVATE_KEY_FILE: %w", err)
+	}
+	rules, err := policy.Load(getenv("PIT_POLICY_FILE"))
+	if err != nil {
+		return fmt.Errorf("PIT_POLICY_FILE: %w", err)
 	}
 	api := cmp.Or(getenv("PIT_GITHUB_API"), "https://api.github.com")
 	gh, err := github.New(api, getenv("PIT_APP_ID"), key, getenv("PIT_REPO"))
@@ -70,7 +76,10 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	var parts sync.WaitGroup
-	poller := &intake.Poller{GitHub: gh, Store: db, Repo: gh.Repo(), Log: log, Every: intake.PollEvery, FullEvery: intake.FullEvery}
+	poller := &intake.Poller{
+		GitHub: gh, Store: db, Repo: gh.Repo(), Target: getenv("PIT_TARGET_BRANCH"), Log: log,
+		Every: intake.PollEvery, FullEvery: intake.FullEvery,
+	}
 	parts.Go(func() { poller.Run(ctx) })
 	runner := &jobs.Runner{
 		Store: db, Log: log, Idle: time.Second,
@@ -78,6 +87,8 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 			store.Refresh: intake.Refresh(gh, db),
 			store.Comment: comment.Write(gh, db),
 			store.Check:   comment.Check,
+
+			store.RunCommands: command.Run(db, rules.IsApprover, nil),
 		},
 	}
 	parts.Go(func() { runner.Run(ctx) })

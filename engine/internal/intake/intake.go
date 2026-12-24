@@ -18,9 +18,11 @@ import (
 // GitHub is the part of GitHub that intake reads.
 type GitHub interface {
 	Changed(ctx context.Context, since time.Time) ([]domain.Item, time.Time, error)
-	Heads(ctx context.Context) (map[int]string, error)
+	Heads(ctx context.Context) (map[int]domain.Head, error)
+	DefaultBranch(ctx context.Context) (string, error)
 	Item(ctx context.Context, number int) (domain.Item, error)
 	AllComments(ctx context.Context) ([]github.Comment, error)
+	ChangedComments(ctx context.Context, since time.Time) ([]github.Comment, error)
 }
 
 // How often Pit polls, and how often it reads everything.
@@ -37,6 +39,7 @@ type Poller struct {
 	GitHub GitHub
 	Store  *store.Store
 	Repo   string
+	Target string // the target branch. Empty means the default branch of the repository.
 	Log    *slog.Logger
 
 	Every, FullEvery time.Duration // PollEvery and FullEvery, except in tests
@@ -110,10 +113,15 @@ func (p *Poller) Poll(ctx context.Context, full bool) error {
 	}
 	for i := range items {
 		if items[i].IsPR {
-			items[i].HeadSHA = heads[items[i].Number]
+			items[i].Head = heads[items[i].Number]
 		}
 	}
-	poll := store.Poll{At: at, Items: items, Heads: heads, Full: full}
+	poll := store.Poll{At: at, Items: items, Heads: heads, Full: full, Target: p.Target}
+	if full && p.Target == "" {
+		if poll.Target, err = p.GitHub.DefaultBranch(ctx); err != nil {
+			return err
+		}
+	}
 	if repo.PolledAt.IsZero() {
 		comments, err := p.GitHub.AllComments(ctx)
 		if err != nil {
@@ -123,8 +131,31 @@ func (p *Poller) Poll(ctx context.Context, full bool) error {
 		for _, c := range comments {
 			poll.Commented[c.Item] = true
 		}
+	} else if poll.Commands, err = p.commands(ctx, repo.PolledAt, full); err != nil {
+		return err
 	}
 	return p.Store.SavePoll(ctx, repo.ID, poll)
+}
+
+// commands reads the new comments that are commands. A full poll looks back further and finds what a deletion
+// during an earlier look could hide.
+func (p *Poller) commands(ctx context.Context, polledAt time.Time, full bool) (list []store.Command, err error) {
+	since := polledAt.Add(-overlap)
+	if full {
+		since = since.Add(-FullEvery)
+	}
+	comments, err := p.GitHub.ChangedComments(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range comments {
+		if _, _, ok := domain.ParseCommand(c.Body); ok {
+			list = append(list, store.Command{
+				CommentID: c.ID, Item: c.Item, Actor: c.Author, Body: c.Body, Created: c.Created, Edited: c.Edited,
+			})
+		}
+	}
+	return list, nil
 }
 
 // merge adds the items of the second list that the first one does not have.

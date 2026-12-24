@@ -33,10 +33,20 @@ To run the engine, create a GitHub App with read and write access to issues and 
 export PIT_APP_ID=<number of the App>
 export PIT_PRIVATE_KEY_FILE=<path of its private key, outside this folder>
 export PIT_REPO=<owner/name>
+export PIT_POLICY_FILE=<path of your policy file>
 ./bin/engine
 ```
 
 The engine copies the issues and pull requests into its database and looks for changes every minute. It keeps one comment on each issue and pull request that is new or changes after the first start. The comment has no analysis yet. Run only one Pit per repository: two of them with separate databases would overwrite each other's comment.
+
+**Policy file.** It says who may give commands, and which AI Pit may use. Copy [`policy/example.json`](policy/example.json) to a place outside the tested repository and change it. Pit reads it only at the start and refuses to start if something is wrong.
+
+- `approvers`: GitHub names, without `@`. If one of them renames their account, change the file at once, because another person can then take the old name.
+- `ai`: optional, and not used yet. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out.
+
+**Commands.** An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. The commands themselves come with the next versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
+
+**Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. Pit only stores it for now.
 
 Webhooks are optional. Set `PIT_WEBHOOK_SECRET` to turn them on. Pit then listens at `/webhook` on `127.0.0.1:8080`, or on the address in `PIT_WEBHOOK_ADDR`.
 

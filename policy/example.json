@@ -1,0 +1,16 @@
+{
+  "approvers": ["your-github-name"],
+  "ai": {
+    "address": "https://example.com/v1",
+    "models": [
+      {
+        "name": "example-model",
+        "answers": ["example-model", "example-model-2026-01-01"],
+        "input_price": 0.15,
+        "output_price": 0.60,
+        "max_output_tokens": 2000
+      }
+    ],
+    "monthly_budget": 5
+  }
+}

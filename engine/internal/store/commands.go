@@ -1,0 +1,88 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Command is a comment that starts with /pit, as Pit first read it.
+type Command struct {
+	CommentID int64
+	Item      int // number of the issue or pull request
+	Actor     string
+	Body      string
+	Created   time.Time
+	Edited    bool // The text may not be the actor's own, so it must not run.
+}
+
+// saveCommands stores the new commands as waiting. A command that is already known changes nothing.
+func saveCommands(ctx context.Context, tx pgx.Tx, repoID int64, from time.Time, list []Command) error {
+	for _, c := range list {
+		if c.Created.Before(from) {
+			continue // It is from before Pit's first scan.
+		}
+		id, err := workItem(ctx, tx, repoID, c.Item)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO commands (comment_id, work_item_id, actor, body, created_at, edited)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT DO NOTHING`, c.CommentID, id, c.Actor, c.Body, c.Created, c.Edited)
+		if err != nil {
+			return fmt.Errorf("save command %d: %w", c.CommentID, err)
+		}
+		if tag.RowsAffected() == 0 {
+			continue
+		}
+		// The item can be so new that Pit has no snapshot of it yet.
+		for _, kind := range []Kind{Refresh, RunCommands} {
+			if err := Request(ctx, tx, id, kind); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// WaitingCommands returns the commands of an item that did not run yet, oldest first.
+func (s *Store) WaitingCommands(ctx context.Context, workItemID int64) ([]Command, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT comment_id, number, actor, body, created_at, edited
+		FROM commands c JOIN work_items w ON w.id = c.work_item_id
+		WHERE work_item_id = $1 AND outcome IS NULL ORDER BY comment_id`, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Command])
+}
+
+// AnswerCommand completes a command. An empty answer means that Pit ignores it.
+// It must run inside Finish, in the same transaction as the effect of the command.
+func AnswerCommand(ctx context.Context, tx pgx.Tx, commentID int64, answer string) error {
+	tag, err := tx.Exec(ctx, `
+		UPDATE commands SET outcome = CASE WHEN $2 = '' THEN 'ignored' ELSE 'answered' END, answer = $2, ran_at = now()
+		WHERE comment_id = $1 AND outcome IS NULL`, commentID, answer)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = errors.New("it already ran")
+	}
+	if err != nil {
+		return fmt.Errorf("answer command %d: %w", commentID, err)
+	}
+	return nil
+}
+
+// LastAnswer returns the newest answer, or nothing.
+func (s *Store) LastAnswer(ctx context.Context, workItemID int64) (answer string, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT answer FROM commands WHERE work_item_id = $1 AND outcome = 'answered'
+		ORDER BY ran_at DESC, comment_id DESC LIMIT 1`, workItemID).Scan(&answer)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return answer, err
+}

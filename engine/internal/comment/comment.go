@@ -47,7 +47,11 @@ func Write(gh GitHub, db *store.Store) jobs.Handler {
 		if snap.State == domain.Gone {
 			return func(pgx.Tx) error { return nil }, nil
 		}
-		wrote, higher, err := converge(ctx, gh, snap, func() error {
+		answer, err := db.LastAnswer(ctx, j.WorkItemID)
+		if err != nil {
+			return nil, err
+		}
+		wrote, higher, err := converge(ctx, gh, snap, answer, func() error {
 			return db.BeforeWrite(ctx, j, writeTime, checkAfter)
 		})
 		if err != nil {
@@ -77,8 +81,8 @@ func Check(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
 
 // converge looks at GitHub and repairs one thing, until a look finds nothing to repair. If GitHub shows a higher
 // revision than the snapshot, it writes nothing and returns that revision.
-func converge(ctx context.Context, gh GitHub, snap store.Snapshot, mayWrite func() error) (wrote bool, higher int, err error) {
-	want := Text(snap)
+func converge(ctx context.Context, gh GitHub, snap store.Snapshot, answer string, mayWrite func() error) (wrote bool, higher int, err error) {
+	want := Text(snap, answer)
 	created := false
 	for range maxRounds {
 		all, err := gh.Comments(ctx, snap.Number)
@@ -98,8 +102,8 @@ func converge(ctx context.Context, gh GitHub, snap store.Snapshot, mayWrite func
 
 		var repair func() error
 		switch {
-		case len(mine) == 0 && (snap.State != domain.Open || created):
-			// Pit does not start to talk on something that is closed. And if GitHub does not show a new comment yet,
+		case len(mine) == 0 && (snap.State != domain.Open && answer == "" || created):
+			// Pit does not start a comment on something that is closed, except to answer a command. And if GitHub does not show a new comment yet,
 			// a second one would be wrong. The later check looks again.
 		case len(mine) == 0:
 			repair = func() error { created = true; return gh.CreateComment(ctx, snap.Number, want) }
@@ -142,8 +146,9 @@ func marker(body string) (item, revision int) {
 	return item, revision
 }
 
-// Text is the whole comment. It holds no text from people, so it cannot mention anybody.
-func Text(s store.Snapshot) string {
+// Text is the whole comment. The answer is the one to the last command, or empty. The comment holds no text from
+// people, so it cannot mention anybody.
+func Text(s store.Snapshot, answer string) string {
 	what, head := "issue", ""
 	if s.IsPR {
 		what = "pull request"
@@ -151,6 +156,9 @@ func Text(s store.Snapshot) string {
 			head = fmt.Sprintf(", head `%.7s`", s.HeadSHA)
 		}
 	}
-	return fmt.Sprintf("<!-- pit item=%d revision=%d -->\n**Pit** is watching this %s. It cannot check anything yet.\n\nRevision %d, %s%s",
-		s.Number, s.Seq, what, s.Seq, s.State, head)
+	if answer != "" {
+		answer = "\n\nLast command: " + answer
+	}
+	return fmt.Sprintf("<!-- pit item=%d revision=%d -->\n**Pit** is watching this %s. It cannot check anything yet.\n\nRevision %d, %s%s%s",
+		s.Number, s.Seq, what, s.Seq, s.State, head, answer)
 }

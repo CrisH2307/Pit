@@ -5,23 +5,37 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Comment is a comment on an issue or pull request that this App wrote.
+// Comment is a comment on an issue or pull request.
 type Comment struct {
-	ID   int64
-	Item int // number of the issue or pull request
-	Body string
+	ID      int64
+	Item    int // number of the issue or pull request
+	Author  string
+	Body    string
+	Created time.Time
+	Edited  bool
 }
 
 type comment struct {
 	ID       int64
 	Body     string
-	IssueURL string `json:"issue_url"`
-	User     struct{ Login string }
+	IssueURL string                 `json:"issue_url"`
+	User     struct{ Login string } // empty if the account was deleted
+	Created  time.Time              `json:"created_at"`
+	Updated  time.Time              `json:"updated_at"`
+}
+
+func (m comment) comment() (Comment, error) {
+	item, err := strconv.Atoi(m.IssueURL[strings.LastIndex(m.IssueURL, "/")+1:])
+	if err != nil {
+		return Comment{}, fmt.Errorf("comment %d has no item number", m.ID)
+	}
+	return Comment{m.ID, item, m.User.Login, clean(m.Body), m.Created, !m.Updated.Equal(m.Created)}, nil
 }
 
 // Comments lists the App's own comments on an item, oldest first. Text from other people is never returned,
@@ -35,6 +49,24 @@ func (c *Client) AllComments(ctx context.Context) ([]Comment, error) {
 	return c.ownComments(ctx, c.path("/issues/comments?sort=created&direction=asc&per_page=100"))
 }
 
+// ChangedComments lists all comments that are new or edited since a time, also those of the App.
+// GitHub gives times in whole seconds, so an edit in the same second as the writing is not noticed.
+func (c *Client) ChangedComments(ctx context.Context, since time.Time) (list []Comment, err error) {
+	// Newest first, for the same reason as in Changed. Comments can be long, so the pages are short.
+	q := url.Values{"sort": {"updated"}, "direction": {"desc"}, "per_page": {"50"}, "since": {since.UTC().Format(time.RFC3339)}}
+	err = pages(ctx, c, c.path("/issues/comments?%s", q.Encode()), func(_ http.Header, page []comment) error {
+		for _, m := range page {
+			one, err := m.comment()
+			if err != nil {
+				return err
+			}
+			list = append(list, one)
+		}
+		return nil
+	})
+	return list, err
+}
+
 func (c *Client) ownComments(ctx context.Context, path string) (own []Comment, err error) {
 	me, err := c.login(ctx)
 	if err != nil {
@@ -45,11 +77,11 @@ func (c *Client) ownComments(ctx context.Context, path string) (own []Comment, e
 			if m.User.Login != me {
 				continue
 			}
-			item, err := strconv.Atoi(m.IssueURL[strings.LastIndex(m.IssueURL, "/")+1:])
+			one, err := m.comment()
 			if err != nil {
-				return fmt.Errorf("comment %d has no item number", m.ID)
+				return err
 			}
-			own = append(own, Comment{ID: m.ID, Item: item, Body: m.Body})
+			own = append(own, one)
 		}
 		return nil
 	})

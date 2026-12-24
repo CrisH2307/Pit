@@ -41,22 +41,25 @@ func (s *Store) Repo(ctx context.Context, fullName string) (Repo, error) {
 type Poll struct {
 	At    time.Time // GitHub's time from before the look
 	Items []domain.Item
-	Heads map[int]string // the head SHA of every open pull request
-	Full  bool           // Items holds everything, so an item that is missing may be gone.
+	Heads map[int]domain.Head // every open pull request
+	Full  bool                // Items holds everything, so an item that is missing may be gone.
 	// Commented holds the items that already have Pit's comment. Only the first poll uses it: if the database
 	// was lost, the comments may be out of date.
 	Commented map[int]bool
+	Commands  []Command
+	Target    string // the target branch, or empty if this poll did not read it
 }
 
 // SavePoll compares a poll with the database and requests a refresh for each difference. The first poll of a
 // repository only records what is there. All of it is one transaction, so a crash repeats work and skips nothing.
 func (s *Store) SavePoll(ctx context.Context, repoID int64, p Poll) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var first bool
+		var firstAt *time.Time
 		if err := tx.QueryRow(ctx,
-			`SELECT polled_at IS NULL FROM repos WHERE id = $1 FOR NO KEY UPDATE`, repoID).Scan(&first); err != nil {
+			`SELECT first_polled_at FROM repos WHERE id = $1 FOR NO KEY UPDATE`, repoID).Scan(&firstAt); err != nil {
 			return err
 		}
+		first := firstAt == nil
 		if first && !p.Full {
 			return errors.New("the first poll must be a full one")
 		}
@@ -91,15 +94,23 @@ func (s *Store) SavePoll(ctx context.Context, repoID int64, p Poll) error {
 				continue
 			}
 			head, open := p.Heads[number]
-			pushed := open && head != old.item.HeadSHA
+			moved := open && head != old.item.Head
 			missing := p.Full && old.item.State != domain.Gone
-			if pushed || missing {
+			if moved || missing {
 				if err := Request(ctx, tx, old.id, Refresh); err != nil {
 					return err
 				}
 			}
 		}
-		_, err = tx.Exec(ctx, `UPDATE repos SET polled_at = $2 WHERE id = $1`, repoID, p.At)
+		if !first {
+			if err := saveCommands(ctx, tx, repoID, *firstAt, p.Commands); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE repos SET polled_at = $2, first_polled_at = coalesce(first_polled_at, $2),
+				target_branch = coalesce(nullif($3, ''), target_branch)
+			WHERE id = $1`, repoID, p.At, p.Target)
 		return err
 	})
 	if err != nil {
@@ -131,8 +142,8 @@ func (s *Store) Snapshot(ctx context.Context, workItemID int64) (Snapshot, error
 // again at 1, while GitHub already shows a later number.
 func Renumber(ctx context.Context, tx pgx.Tx, workItemID int64, seq int) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, head_sha)
-		SELECT work_item_id, $2, is_pr, state, title, body, head_sha FROM snapshots
+		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, head_sha, base_branch)
+		SELECT work_item_id, $2, is_pr, state, title, body, head_sha, base_branch FROM snapshots
 		WHERE work_item_id = $1 AND seq < $2 ORDER BY seq DESC LIMIT 1`, workItemID, seq)
 	return err
 }
@@ -144,13 +155,13 @@ type stored struct {
 }
 
 const selectCurrent = `
-	SELECT DISTINCT ON (w.id) w.id, s.seq, w.number, s.is_pr, s.state, s.title, s.body, s.head_sha
+	SELECT DISTINCT ON (w.id) w.id, s.seq, w.number, s.is_pr, s.state, s.title, s.body, s.head_sha, s.base_branch
 	FROM work_items w JOIN snapshots s ON s.work_item_id = w.id
 	WHERE %s ORDER BY w.id, s.seq DESC`
 
 func scanStored(row pgx.CollectableRow) (st stored, err error) {
 	i := &st.item
-	err = row.Scan(&st.id, &st.seq, &i.Number, &i.IsPR, &i.State, &i.Title, &i.Body, &i.HeadSHA)
+	err = row.Scan(&st.id, &st.seq, &i.Number, &i.IsPR, &i.State, &i.Title, &i.Body, &i.HeadSHA, &i.BaseBranch)
 	return st, err
 }
 
@@ -181,8 +192,8 @@ func current(ctx context.Context, tx pgx.Tx, repoID int64, p Poll) (map[int]stor
 	return known, nil
 }
 
-// SaveItem stores what a refresh read and reports if the content changed. A head SHA that was not known before
-// is stored too, but it is not a change.
+// SaveItem stores what a refresh read and reports if the content changed. A head SHA or base branch that was not
+// known before is stored too, but it is not a change.
 // It must run inside Finish, so that only the current worker can save.
 func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) (changed bool, err error) {
 	rows, err := tx.Query(ctx, fmt.Sprintf(selectCurrent, "w.id = $1"), workItemID)
@@ -207,9 +218,9 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 
 func insertSnapshot(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, it domain.Item) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, head_sha)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		workItemID, seq, it.IsPR, it.State, it.Title, it.Body, it.HeadSHA)
+		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, head_sha, base_branch)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		workItemID, seq, it.IsPR, it.State, it.Title, it.Body, it.HeadSHA, it.BaseBranch)
 	if err != nil {
 		return fmt.Errorf("save a snapshot of item %d: %w", it.Number, err)
 	}

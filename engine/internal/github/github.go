@@ -123,6 +123,20 @@ func (c *Client) CheckRepo(ctx context.Context) error {
 	return err
 }
 
+// DefaultBranch returns the name of the repository's default branch.
+func (c *Client) DefaultBranch(ctx context.Context) (string, error) {
+	var repo struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, c.path(""), nil, &repo); err != nil {
+		return "", err
+	}
+	if repo.DefaultBranch == "" {
+		return "", errors.New("GitHub sent no default branch")
+	}
+	return repo.DefaultBranch, nil
+}
+
 func (c *Client) path(format string, args ...any) string {
 	return "/repos/" + c.repo + fmt.Sprintf(format, args...)
 }
