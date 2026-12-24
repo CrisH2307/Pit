@@ -95,22 +95,13 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			r.Reason = "no AI is set up"
 		} else {
 			r.ByAI = true
-			answer, err = model.Ask(ctx, ai.Question{
-				WorkItemID: j.WorkItemID, ByApprover: isApprover(snap.Author), PromptVersion: promptVersion,
-				Prompt: prompt, Input: text, Check: func(output string) error { _, err := parse(output); return err },
-			})
-			if err != nil {
+			var found Output
+			if found, answer, err = Ask(ctx, model, ai.Question{WorkItemID: j.WorkItemID, ByApprover: isApprover(snap.Author), Input: text}); err != nil {
 				return nil, err
 			}
-			if r.Reason = answer.Reason; r.Reason == "" {
-				found, err := parse(answer.Output)
-				if err != nil {
-					return nil, err
-				}
-				r.Clauses, r.Questions, r.Present = found.Clauses, found.Questions, found.Present
-				if len(r.Clauses) == 0 {
-					r.Reason = "the AI found no requirement in the text"
-				}
+			r.Clauses, r.Questions, r.Present, r.Reason = found.Clauses, found.Questions, found.Present, answer.Reason
+			if r.Reason == "" && len(r.Clauses) == 0 {
+				r.Reason = "the AI found no requirement in the text"
 			}
 		}
 		if r.Reason != "" {
@@ -137,10 +128,22 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 	}
 }
 
-type output struct{ Clauses, Questions, Present []string }
+// Output is what the AI reads out of a text.
+type Output struct{ Clauses, Questions, Present []string }
+
+// Ask lets the AI read the text in q.Input. If the answer has a reason, there is no output.
+func Ask(ctx context.Context, model AI, q ai.Question) (o Output, answer ai.Answer, err error) {
+	q.PromptVersion, q.Prompt = promptVersion, prompt
+	q.Check = func(output string) error { _, err := parse(output); return err }
+	if answer, err = model.Ask(ctx, q); err != nil || answer.Reason != "" {
+		return o, answer, err
+	}
+	o, err = parse(answer.Output)
+	return o, answer, err
+}
 
 // parse accepts only the exact form that the prompt asks for.
-func parse(text string) (o output, err error) {
+func parse(text string) (o Output, err error) {
 	var f struct { // Pointers show which lists are missing.
 		Clauses   *[]string `json:"clauses"`
 		Questions *[]string `json:"questions"`
@@ -152,7 +155,7 @@ func parse(text string) (o output, err error) {
 	if f.Clauses == nil || f.Questions == nil || f.Present == nil {
 		return o, errors.New("a list is missing")
 	}
-	o = output{*f.Clauses, *f.Questions, *f.Present}
+	o = Output{*f.Clauses, *f.Questions, *f.Present}
 	for _, list := range [][]string{o.Clauses, o.Questions} {
 		for i := range list {
 			if list[i] = domain.OneLine(list[i]); list[i] == "" {

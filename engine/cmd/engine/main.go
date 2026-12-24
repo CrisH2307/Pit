@@ -3,10 +3,8 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -63,7 +61,7 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	if err != nil {
 		return fmt.Errorf("PIT_POLICY_FILE: %w", err)
 	}
-	aiKey, err := readAIKey(getenv("PIT_AI_KEY_FILE"))
+	aiKey, err := policy.ReadKey(getenv("PIT_AI_KEY_FILE"))
 	if err != nil {
 		return fmt.Errorf("PIT_AI_KEY_FILE: %w", err)
 	}
@@ -142,18 +140,6 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	}
 	log.Info("engine stopped")
 	return nil
-}
-
-// readAIKey returns an empty key if no file is set, because some servers need none.
-func readAIKey(path string) (string, error) {
-	if path == "" {
-		return "", nil
-	}
-	key, err := os.ReadFile(path)
-	if err == nil && len(bytes.TrimSpace(key)) == 0 {
-		err = errors.New("the file is empty")
-	}
-	return string(key), err
 }
 
 // serve receives webhooks until the context ends.

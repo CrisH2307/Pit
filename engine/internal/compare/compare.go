@@ -75,16 +75,12 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		}
 		r, group := c.Requirement, c.Left[:min(len(c.Left), groupSize)]
 		answer := ai.Answer{Reason: "no AI is set up"}
+		var clashes []store.Clash
+		var complete bool
 		for model != nil {
-			input, err := question(number, r, group)
-			if err != nil {
-				return nil, err
-			}
-			answer, err = model.Ask(ctx, ai.Question{
-				WorkItemID: j.WorkItemID, ByApprover: r.Approved || isApprover(c.Author), Compare: true,
-				PromptVersion: promptVersion, Prompt: prompt, Input: input,
-				Check: func(output string) error { _, _, err := parse(output, number, r, group); return err },
-			})
+			clashes, complete, answer, err = Ask(ctx, model, ai.Question{
+				WorkItemID: j.WorkItemID, ByApprover: r.Approved || isApprover(c.Author),
+			}, number, r, group)
 			if err != nil {
 				return nil, err
 			}
@@ -106,10 +102,6 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 				return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 			}, nil
 		}
-		clashes, complete, err := parse(answer.Output, number, r, group)
-		if err != nil {
-			return nil, err
-		}
 		return func(tx pgx.Tx) error {
 			if len(c.Left) > len(group) {
 				if err := store.Repeat(ctx, tx, j, 0); err != nil {
@@ -122,6 +114,20 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			return store.ShowEverywhere(ctx, tx, j.WorkItemID)
 		}, nil
 	}
+}
+
+// Ask compares the clauses of an issue with a group of old ones. If the answer has a reason, nothing was compared.
+func Ask(ctx context.Context, model AI, q ai.Question, number int, r *store.Requirement, group []store.Clause) (list []store.Clash, complete bool, answer ai.Answer, err error) {
+	if q.Input, err = question(number, r, group); err != nil {
+		return nil, false, answer, err
+	}
+	q.Compare, q.PromptVersion, q.Prompt = true, promptVersion, prompt
+	q.Check = func(output string) error { _, _, err := parse(output, number, r, group); return err }
+	if answer, err = model.Ask(ctx, q); err != nil || answer.Reason != "" {
+		return nil, false, answer, err
+	}
+	list, complete, err = parse(answer.Output, number, r, group)
+	return list, complete, answer, err
 }
 
 // question returns the input for the AI. JSON keeps the clauses apart, whatever people write in them.
