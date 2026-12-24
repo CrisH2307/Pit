@@ -96,7 +96,7 @@ If an event arrives while a refresh is running, the refresh must run again. Use 
 
 Do not use the pull request merge endpoint. It can check the PR head but not the base, so it could create a combination nobody tested.
 
-1. Build merge commits (`--no-ff`) for each PR on top of current `main`. Push to `refs/pit/candidate/<id>`, which is not a branch, so it should not start GitHub Actions. The day 1 spike checks this.
+1. Build merge commits (`--no-ff`) for each PR on top of current `main`. Push to `refs/pit/candidate/<id>`, which is not a branch, so it does not start GitHub Actions (tested in `docs/adr/0001-landing.md`).
 2. Run the full required suite (section 4.2) on that exact SHA.
 3. Fetch `main`, PR heads, PR states and requirement text again.
 4. In one transaction: lock the repository row, recheck all inputs, check that no member has an open early warning or an unfinished comparison that nobody acknowledged, insert a `land_intent`.
@@ -561,7 +561,7 @@ If 1 or 2 fails, redesign landing before v0.2. v0.1 does not depend on it.
 ## 15. Risks
 
 1. **Highest: the AI may miss a clash.** Then every check passes and a broken combination merges. R1 proves the commit was tested, not that the tests were enough. Mitigation: foreign-key matching, visible unexamined pairs, maintainer scenarios, and measuring misses.
-2. **The App may not be able to update a protected `main`.** GitHub documents fast-forward reference updates and marks PRs merged when their commits reach the base branch, but the ruleset bypass is untested here. GitHub's documentation allows Apps to bypass rulesets but does not mention personal accounts. Day 1 settles it. If it fails, redesign landing before building v0.2.
+2. **Settled on day 1: the App can update a protected `main`.** The test passed in a repository owned by a personal account. `docs/adr/0001-landing.md` has the results. Still untested: a PR that changes a workflow file, because the App has no workflows permission. Test this before v0.2.
 3. **Approval may feel slow.** Mitigation: drafted clauses, one command to approve.
 4. **Scope is tight for 14 days**, and two reviews per PR take time. Move releases as described above.
 5. **Too many false warnings.** People will dismiss without reading, and blocking will feel unfair. Mitigation: require quotes, confirm with the stronger model, report the false warning count.
