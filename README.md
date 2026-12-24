@@ -39,17 +39,17 @@ export PIT_POLICY_FILE=<path of your policy file>
 
 The engine copies the issues and pull requests into its database and looks for changes every minute. It keeps one comment on each issue and pull request that is new or changes after the first start. On an issue, it shows a draft of the requirements. On a pull request, it has no analysis yet. Run only one Pit per repository: two of them with separate databases would overwrite each other's comment.
 
-**Drafts.** Pit reads each issue that is new or edited after the first start, and shows its requirements as numbered clauses (`#12.1`, `#12.2`), with questions about what is missing. Nothing in a draft counts yet, because approving comes with the next version. There are two ways to get a draft:
+**Drafts.** Pit reads each issue that is new, edited or opened again after the first start, and shows its requirements as numbered clauses (`#12.1`, `#12.2`), with questions about what is missing. Nothing in a draft counts yet, because approving comes with the next version. There are two ways to get a draft:
 
-- You write the clauses yourself, as a list below a heading `Requirements` in the issue. This needs no AI. At most 20 clauses with 300 characters each.
+- You write the clauses yourself, as a list below a heading `Requirements` in the issue. This needs no AI. The list ends at the next text that is not part of it. At most 20 clauses with 300 characters each.
 - Otherwise the AI of your policy file reads the issue. Without an AI, the comment says so.
 
-**What goes to the AI.** If you set up an AI, Pit sends the title and the text of each such issue to that provider, except hidden HTML comments. Pit sends no code, no comments and no names of authors. Do not use a provider that keeps or trains on your text if the repository is private.
+**What goes to the AI.** If you set up an AI, Pit sends the title and the text of each such issue to that provider, as people see them on GitHub. Pit sends no code, no comments and no names of authors. Do not use a provider that keeps or trains on your text if the repository is private.
 
 **Policy file.** It says who may give commands, and which AI Pit may use. Copy [`policy/example.json`](policy/example.json) to a place outside the tested repository and change it. Pit reads it only at the start and refuses to start if something is wrong.
 
 - `approvers`: GitHub names, without `@`. If one of them renames their account, change the file at once, because another person can then take the old name.
-- `ai`: optional. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out. Pit uses at most a tenth of it per day, and at most half of that for issues from people who are not approvers. It sends at most 5 different texts per issue and day.
+- `ai`: optional. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out. Pit uses at most a tenth of it per day, and at most half of that for issues that people opened who are not approvers. It sends at most 5 different texts per issue and day.
 
 Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`.
 

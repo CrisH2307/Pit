@@ -124,7 +124,7 @@ On GitHub Free, rulesets exist only for public repositories. Where they are miss
 
 An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remain readable for 7 years after creation`.
 
-1. The analyzer drafts clauses and lists what is unclear: actor, trigger, outcome, limits, example. If the issue has a list below a heading `Requirements`, these are the clauses and no AI is asked. Pit reads only what a person sees on GitHub, so hidden HTML comments are left out. A ticked box is not a new text. An issue whose text is older than Pit's first scan is read after its next edit. If there is no draft, the comment says "Not analysed" and why.
+1. The analyzer drafts clauses and lists what is unclear: actor, trigger, outcome, limits, example. If the issue has a list below a heading `Requirements`, these are the clauses and no AI is asked. Pit reads the HTML that GitHub makes out of the text and not the Markdown, so hidden text such as an HTML comment is left out. A ticked box is not a new text. An issue from before Pit's first scan is read after its next edit, or when it is opened again. If there is no draft, the comment says "Not analysed" and why.
 2. The bot asks specific questions, such as "Should invoices survive account deletion?"
 3. A maintainer approves with `/pit approve <revision-hash>`. The hash prevents approving text that changed after it was read.
 4. Editing the issue creates a new unapproved revision and pauses linked PRs.
@@ -214,7 +214,7 @@ Cost controls:
 - Run cheap steps first: text conflict, rules, AI, then containers.
 - Cache AI results by model, prompt version and input hash. Cache test evidence by git tree, suite version and image digest.
 - Use two AI levels from v0.4, described below. Until then, use one tested model for everything.
-- Reserve AI budget before each call, with the highest possible cost. If the real cost is not known, the reserved one counts. A day (UTC) can use a tenth of the monthly budget, and people who are not approvers can use half of that. One issue gets at most 5 different texts per day, and one text at most 2 calls. When the budget is used up, record `not_run` and try again on the next day. Every `not_run`, for any reason, needs an approver to acknowledge it before the PR can queue.
+- Reserve AI budget before each call, with the highest possible cost. If the real cost is not known, the reserved one counts. A day (UTC) can use a tenth of the monthly budget, and issues that other people than approvers opened can use half of that. One issue gets at most 5 different texts per day, and one text at most 2 calls. When the budget is used up, record `not_run` and try again on the next day. Every `not_run`, for any reason, needs an approver to acknowledge it before the PR can queue.
 
 **AI provider.** Pit calls any OpenAI-compatible endpoint, set in the policy file. Users bring their own key. Issue and PR text goes to that provider, and the README must say so.
 
@@ -304,7 +304,7 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `deliveries` | delivery ID (unique), event, item number, time. The payload is not kept, because it is only a hint |
 | `repos` | name, times of the first and the last poll, target branch. Later: its SHA, mode, queue status, policy version |
 | `work_items` | PR or issue number |
-| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, author, head SHA, base branch, time. Later: base SHA |
+| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, HTML of the body, author, head SHA, base branch, time. Later: base SHA |
 | `requirements`, `clauses` | issue, revision, hash of the text, clauses, questions, fields that are present, or the reason why there is no draft. Later: entities, approver, status, superseded clause |
 | `checks` | clause, version, steps, assertions, source |
 | `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
