@@ -5,7 +5,7 @@ ALTER TABLE snapshots
 ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check;
 ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK (kind IN ('refresh', 'comment', 'check', 'command', 'draft'));
 
--- What Pit read out of one text of an issue. A new text gives a new row. The highest revision is the current one.
+-- What Pit read out of one text of an issue. A new text or another result gives a new row. The highest revision is the current one.
 CREATE TABLE requirements (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     work_item_id bigint NOT NULL REFERENCES work_items,

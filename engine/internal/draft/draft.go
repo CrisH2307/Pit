@@ -89,7 +89,7 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		}
 		r.Again = answer.Again > 0
 		return func(tx pgx.Tx) error {
-			if r.Again && snap.State == domain.Open { // Opening it again starts a new draft.
+			if r.Again && snap.State == domain.Open { // A closed issue gets a new draft when it is opened again.
 				if err := store.Repeat(ctx, tx, j, answer.Again); err != nil {
 					return err
 				}

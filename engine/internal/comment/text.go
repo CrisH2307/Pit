@@ -67,7 +67,7 @@ func issue(v View) string {
 		}
 		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again %s.\n\n%s", r.Reason, when, byHand)
 	case r.Reason != "":
-		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit.\n\n%s", r.Reason, byHand)
+		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit, or when it is opened again.\n\n%s", r.Reason, byHand)
 	}
 	note := ""
 	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {
@@ -106,7 +106,7 @@ func block(number int, r *store.Requirement) string {
 	for _, q := range r.Questions {
 		b.WriteString(wrap("Question: ", q))
 	}
-	// The fence must be longer than any row of ` in the text.
+	// The fence must be longer than any run of ` in the text.
 	fence := "```"
 	for strings.Contains(b.String(), fence) {
 		fence += "`"

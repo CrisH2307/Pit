@@ -190,7 +190,7 @@ func Refresh(gh GitHub, db *store.Store) jobs.Handler {
 				return err
 			}
 			if changed.Text {
-				// Now, also if the draft of the old text was waiting for a new budget.
+				// At once, even if the draft of the old text was waiting for a new budget.
 				if err := store.RequestLater(ctx, tx, j.WorkItemID, store.Draft, 0); err != nil {
 					return err
 				}
