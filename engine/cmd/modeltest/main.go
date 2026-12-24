@@ -42,9 +42,9 @@ type issue struct {
 
 const (
 	maxFalse    = 1
-	goodCalls   = 2 // Pit also gives a model two calls for one text.
-	refusals    = 3 // Free servers are often busy.
-	longestWait = 2 * time.Minute
+	goodCalls   = 2  // Pit also gives a model two calls for one text.
+	refusals    = 10 // in a row. Free servers are often busy, and Pit also waits for them.
+	longestWait = 5 * time.Minute
 )
 
 func main() {

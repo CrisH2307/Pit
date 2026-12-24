@@ -29,6 +29,7 @@ const (
 	maxAnswer    = 1 << 20
 	busyWait     = time.Minute      // The server is busy, or the answer was bad or from a wrong model.
 	outageWait   = 10 * time.Minute // The server did not answer, or not correctly. Give it time, because a text has only 2 calls.
+	largeWait    = 5 * time.Minute  // The request was too large. Some free servers mean the tokens of the last minute.
 	settingsWait = time.Hour        // The server refused the request, for example because of a wrong key.
 )
 
@@ -205,6 +206,8 @@ func (c *Client) call(ctx context.Context, model policy.Model, body []byte) (r s
 			again = min(time.Duration(seconds)*time.Second, settingsWait)
 		}
 		return store.CallResult{Reason: "the AI server is busy", Refused: true}, max(again, busyWait)
+	case http.StatusRequestEntityTooLarge:
+		return store.CallResult{Reason: "the request was too large for the AI server at this moment (status 413)", Refused: true}, largeWait
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound,
 		http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		// The key, the account or the address is wrong. This has nothing to do with the text.
