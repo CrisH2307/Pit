@@ -407,8 +407,6 @@ func TestClaimSkipsALockedJob(t *testing.T) {
 	}
 }
 
-// Many workers and requests at once, with lost leases. No request may be lost, and two workers may never
-// save for the same claim.
 func TestClaimOnlyTakesTheGivenKinds(t *testing.T) {
 	s := open(t)
 	s.request(t, s.item(t, 1), Comment)
@@ -417,6 +415,8 @@ func TestClaimOnlyTakesTheGivenKinds(t *testing.T) {
 	}
 }
 
+// Many workers and requests at once, with lost leases. No request may be lost, and two workers may never
+// save for the same claim.
 func TestManyWorkers(t *testing.T) {
 	s := open(t)
 	const items, requests, workers = 5, 200, 8
