@@ -821,6 +821,10 @@ func TestAC26_OnlyAnApproverCanDismiss(t *testing.T) {
 		p.say(two, "/pit dismiss "+wrong)
 		p.shows(two, warn, "Last command: Nothing was dismissed")
 	}
+	var refused int
+	if err := p.sql.QueryRow(t.Context(), `SELECT count(*) FROM commands WHERE answer LIKE 'Nothing was dismissed%'`).Scan(&refused); err != nil || refused != 9 {
+		t.Fatalf("%d refused commands, %v", refused, err)
+	}
 }
 
 func TestAC28_DismissActsOnce(t *testing.T) {
