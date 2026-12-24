@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -161,21 +163,27 @@ type Warning struct {
 	Text   string
 	Other  Clause
 	Why    string
+
+	Dismissed bool
 }
 
-// Warnings returns the open warnings of an issue, and those of an earlier text that nobody has approved away. It does
-// not return a warning if the clause of the other issue does not count.
+// Warnings returns the open and the dismissed warnings of an issue, and the open ones of an earlier text that nobody has
+// approved away. It does not return a warning if the clause of the other issue does not count.
 func (s *Store) Warnings(ctx context.Context, workItemID int64) ([]Warning, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT ON (v.id) v.id, r.number, coalesce(m.position, 0), my_text, o.number, o.position, o.text, o.requirement_id, why
+	return warnings(ctx, s.pool, workItemID)
+}
+
+func warnings(ctx context.Context, q querier, workItemID int64) ([]Warning, error) {
+	rows, err := q.Query(ctx, `
+		SELECT DISTINCT ON (v.id) v.id, r.number, coalesce(m.position, 0), my_text, o.number, o.position, o.text, o.requirement_id, why, dismissed
 		FROM (
-			SELECT id, why, closed_at, one_text AS my_text, two_item AS other, two_text AS other_text FROM warnings WHERE one_item = $1
+			SELECT id, why, closed_at, dismissed_at IS NOT NULL AS dismissed, one_text AS my_text, two_item AS other, two_text AS other_text FROM warnings WHERE one_item = $1
 			UNION ALL
-			SELECT id, why, closed_at, two_text, one_item, one_text FROM warnings WHERE two_item = $1) v
+			SELECT id, why, closed_at, dismissed_at IS NOT NULL, two_text, one_item, one_text FROM warnings WHERE two_item = $1) v
 		JOIN current_requirements r ON r.work_item_id = $1 AND (r.in_use OR r.reason <> '')
 		JOIN current_clauses o ON o.work_item_id = other AND o.text = other_text AND o.counts
 		LEFT JOIN current_clauses m ON m.work_item_id = $1 AND m.text = my_text
-		WHERE (m.position IS NOT NULL OR closed_at IS NULL AND r.approved_at IS NULL)
+		WHERE (m.position IS NOT NULL OR closed_at IS NULL AND NOT dismissed AND r.approved_at IS NULL)
 			AND NOT EXISTS (SELECT FROM replacements p WHERE
 				p.requirement_id = r.id AND p.old_id = o.requirement_id AND p.old_position = o.position OR
 				p.requirement_id = o.requirement_id AND p.old_id = r.id AND p.old_position = m.position)
@@ -185,9 +193,41 @@ func (s *Store) Warnings(ctx context.Context, workItemID int64) ([]Warning, erro
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (w Warning, err error) {
 		err = row.Scan(&w.Number, &w.Mine.Issue, &w.Mine.Position, &w.Text,
-			&w.Other.Issue, &w.Other.Position, &w.Other.Text, &w.Other.RequirementID, &w.Why)
+			&w.Other.Issue, &w.Other.Position, &w.Other.Text, &w.Other.RequirementID, &w.Why, &w.Dismissed)
 		return w, err
 	})
+}
+
+// Dismiss stores that an approver does not see a problem in a warning. The answer is false if no comment
+// in the repository shows this warning as open, because the approver cannot have read it. A second reason changes nothing.
+func Dismiss(ctx context.Context, tx pgx.Tx, workItemID, number int64, actor, reason string) (bool, error) {
+	var one, two int64
+	err := tx.QueryRow(ctx, `
+		SELECT one_item, two_item FROM warnings WHERE id = $2 AND one_item IN (
+			SELECT id FROM work_items WHERE repo_id = (SELECT repo_id FROM work_items WHERE id = $1))`, workItemID, number).Scan(&one, &two)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	open := false
+	for _, issue := range []int64{one, two} {
+		if err == nil && !open {
+			var list []Warning
+			list, err = warnings(ctx, tx, issue)
+			open = slices.ContainsFunc(list, func(w Warning) bool { return w.Number == number && !w.Dismissed })
+		}
+	}
+	if err == nil && open {
+		_, err = tx.Exec(ctx, `
+			UPDATE warnings SET dismissed_at = now(), dismissed_by = $2, dismissed_reason = $3 WHERE id = $1`,
+			number, actor, storable(reason))
+	}
+	if err != nil {
+		return false, fmt.Errorf("dismiss warning %d: %w", number, err)
+	}
+	if !open {
+		return false, nil
+	}
+	return true, show(ctx, tx, false, one, two)
 }
 
 // closeEarlier ends the warnings whose words are not in the text that an approver accepts now.

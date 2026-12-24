@@ -345,7 +345,7 @@ func TestWarningsDoNotDisappearByChance(t *testing.T) {
 
 	// The words change, and the AI does not find the clash again.
 	p.rewrite(two, "", "Users may delete their profile")
-	p.shows(two, "**W1** was open on an earlier text, and was not found again. Check it before you approve.\n\n```\nEarlier text: "+remove+"\n#1.1: "+keep+"\n```")
+	p.shows(two, "**W1** was open on an earlier text, and was not found again. Check it before you approve, or dismiss it.\n\n```\nEarlier text: "+remove+"\n#1.1: "+keep+"\n```")
 	p.hides(two, "Warning W1")
 
 	// It finds it after the next edit. That is a new warning, because its words are new.
@@ -518,6 +518,21 @@ func TestOldReasonGoesAway(t *testing.T) {
 }
 
 // An AI server that is busy must not make Pit read all comments again and again.
+// reads returns how many comments Pit reads because of a change.
+func (p *pit) reads(do func()) int {
+	before := len(p.fake.Requests())
+	items := map[string]bool{}
+	do()
+	for _, r := range p.fake.Requests()[before:] {
+		if m := comments.FindStringSubmatch(r); m != nil {
+			items[m[1]] = true
+		}
+	}
+	return len(items)
+}
+
+var comments = regexp.MustCompile(`/issues/(\d+)/comments`)
+
 func TestFailureTouchesOnlyItsOwnComment(t *testing.T) {
 	p := start(t)
 	p.approve(p.issue("", keep), " baseline")
@@ -528,25 +543,13 @@ func TestFailureTouchesOnlyItsOwnComment(t *testing.T) {
 	p.ai.answer = &ai.Answer{Reason: "the AI is off", Again: time.Hour}
 	p.approve(p.issue("", "Last"), " baseline")
 	p.approve(seven, "")
-	comments := regexp.MustCompile(`/issues/(\d+)/comments`)
-	reads := func(do func()) int {
-		before := len(p.fake.Requests())
-		items := map[string]bool{}
-		do()
-		for _, r := range p.fake.Requests()[before:] {
-			if m := comments.FindStringSubmatch(r); m != nil {
-				items[m[1]] = true
-			}
-		}
-		return len(items)
-	}
-	if n := reads(func() {
+	if n := p.reads(func() {
 		p.exec(`UPDATE jobs SET run_after = now() WHERE kind = 'compare' AND work_item_id = (SELECT id FROM work_items WHERE number = 7)`)
 		p.work()
 	}); n != 1 {
 		t.Errorf("a failure reads %d comments, want 1", n)
 	}
-	if n := reads(func() { p.edit(1, func(it *domain.Item) { it.Title = "New title" }) }); n != 1 {
+	if n := p.reads(func() { p.edit(1, func(it *domain.Item) { it.Title = "New title" }) }); n != 1 {
 		t.Errorf("a new title of an active issue reads %d comments", n)
 	}
 }
@@ -758,7 +761,7 @@ func TestMoreThanTenWarnings(t *testing.T) {
 	p.approve(p.issue("", rules[6:]...), " baseline")
 	n := p.issue("", remove)
 	p.shows(n, "W10:", "no room for more")
-	p.hides(n, "W11", "more warnings")
+	p.hides(n, "W11", "More warnings")
 }
 
 func TestWhoPays(t *testing.T) {
@@ -804,4 +807,153 @@ func TestAnswerForAnOldText(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("SaveComparison() = %v, %v for an old text", ok, err)
 	}
+}
+
+func TestAC26_OnlyAnApproverCanDismiss(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove)
+	p.fake.AddComment(two, "stranger", "/pit dismiss W1 because")
+	p.sync()
+	p.shows(two, warn)
+	p.hides(two, "Last command")
+	for _, wrong := range []string{"", "W1", "1 no", "W no", "W-1 no", "W99999999999 no", "W2 no", "#1.1 no", "W1 " + strings.Repeat("x", 501)} {
+		p.say(two, "/pit dismiss "+wrong)
+		p.shows(two, warn, "Last command: Nothing was dismissed")
+	}
+	var refused int
+	if err := p.sql.QueryRow(t.Context(), `SELECT count(*) FROM commands WHERE answer LIKE 'Nothing was dismissed%'`).Scan(&refused); err != nil || refused != 9 {
+		t.Fatalf("%d refused commands, %v", refused, err)
+	}
+}
+
+func TestAC28_DismissActsOnce(t *testing.T) {
+	p := start(t)
+	one := p.issue("", keep)
+	p.approve(one, " baseline")
+	two := p.issue("", remove)
+	p.approve(two, "")
+	p.say(two, "/pit dismiss w1 Invoices are not part of the account")
+	p.shows(two, "Dismissed by an approver: W1.", "Last command: Warning W1 is dismissed.")
+	p.hides(two, "Warning W1:")
+	p.shows(one, "Dismissed by an approver: W1.")
+	p.hides(one, "Warning W1:")
+	p.say(one, "/pit dismiss W1 another reason")
+	p.shows(one, "because W1 is not an open warning")
+	p.sync()
+	var by, reason string
+	if err := p.sql.QueryRow(t.Context(), `SELECT dismissed_by, dismissed_reason FROM warnings`).Scan(&by, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if by != boss || reason != "Invoices are not part of the account" {
+		t.Fatalf("dismissed by %q because %q", by, reason)
+	}
+}
+
+func TestDismissIsForTheseWords(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove)
+	p.say(two, "/pit dismiss W1 no problem")
+
+	// The same words stay dismissed, also with another model.
+	p.exec(`DELETE FROM comparisons`)
+	p.rewrite(two, "", "First", remove)
+	p.asked(2)
+	p.shows(two, "Dismissed by an approver: W1.")
+	p.hides(two, "**Warning")
+
+	// Other words are a new warning.
+	p.rewrite(two, "", "First", "Users can delete everything")
+	p.shows(two, "**Warning W2:** `#2.2`")
+	p.hides(two, "**W1**", "Dismissed by")
+	p.rewrite(two, "", "First", remove)
+	p.shows(two, "Dismissed by an approver: W1.")
+}
+
+func TestDismissNeedsAnOpenWarning(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove)
+	p.state(two, domain.Closed)
+	p.say(1, "/pit dismiss W1 a typing mistake")
+	p.shows(1, "because W1 is not an open warning")
+	p.state(two, domain.Open)
+	p.shows(two, warn)
+
+	p.ai.blind = true
+	p.rewrite(two, "", "Another text")
+	p.approve(two, "")
+	p.say(two, "/pit dismiss W1 a typing mistake")
+	p.shows(two, "because W1 is not an open warning")
+	p.rewrite(two, "", remove)
+	p.shows(two, warn)
+
+	// Another repository has no W1.
+	p.exec(`WITH other AS (INSERT INTO repos (full_name) VALUES ('a/other') RETURNING id)
+		INSERT INTO work_items (repo_id, number) SELECT id, 1000 FROM other`)
+	tx, err := p.sql.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	var other int64
+	if err := tx.QueryRow(t.Context(), `SELECT id FROM work_items WHERE number = 1000`).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.Dismiss(t.Context(), tx, other, 1, boss, "x"); ok || err != nil {
+		t.Fatalf("Dismiss() = %v, %v from another repository", ok, err)
+	}
+}
+
+func TestDismissAnEarlierWarning(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove)
+	p.ai.blind = true
+	p.rewrite(two, "", "Another text")
+	p.shows(two, "**W1** was open on an earlier text")
+	p.say(two, "/pit dismiss W1 it is gone")
+	p.hides(two, "**W1**", "Dismissed by")
+}
+
+// pull opens a pull request that names an issue.
+func (p *pit) pull(issue int) int {
+	n := p.fake.Open("Title", true)
+	p.edit(n, func(it *domain.Item) { it.Body = fmt.Sprintf("Requirement: #%d", issue) })
+	return n
+}
+
+func TestDraftDoesNotTouchOtherPullRequests(t *testing.T) {
+	p := start(t)
+	one := p.issue("", keep)
+	p.approve(one, " baseline")
+	for range 3 {
+		p.pull(one)
+	}
+	two := p.issue("", remove)
+	if n := p.reads(func() { p.edit(two, func(it *domain.Item) { it.Title = "New title" }) }); n != 2 {
+		t.Errorf("a new title of a draft reads %d comments, want those of both issues", n)
+	}
+}
+
+func TestWarningsOnPullRequests(t *testing.T) {
+	p := start(t)
+	one := p.issue("", keep)
+	p.approve(one, "")
+	two := p.issue("", remove)
+	first, second := p.pull(one), p.pull(two)
+	p.shows(two, "Warning W1")
+	p.hides(first, "W1") // The other clause is only a draft.
+	p.hides(second, "W1")
+	p.approve(two, "")
+	p.shows(first, "Requirement #1: approved. Open warnings, see the issue: W1 (`#1.1` and `#2.1`)")
+	p.shows(second, "Requirement #2: approved. Open warnings, see the issue: W1 (`#2.1` and `#1.1`)")
+	p.state(two, domain.Closed)
+	p.hides(first, "W1")
+	p.state(two, domain.Open)
+	p.shows(first, "W1")
+	p.say(one, "/pit dismiss W1 no problem")
+	p.hides(first, "W1")
+	p.hides(second, "W1")
 }

@@ -9,17 +9,21 @@ import (
 
 const (
 	maxWarnings = 10
-	maxLeft     = 20
+	maxNames    = 20
 )
 
 // warnings shows the possible clashes and how far Pit has compared. It never says that all is well, because the AI can
 // miss a clash.
 func warnings(v View) string {
 	var open, earlier []store.Warning
+	var dismissed []string
 	for _, w := range v.Warnings {
-		if w.Mine.Position == 0 {
+		switch {
+		case w.Dismissed:
+			dismissed = append(dismissed, fmt.Sprintf("W%d", w.Number))
+		case w.Mine.Position == 0:
 			earlier = append(earlier, w)
-		} else {
+		default:
 			open = append(open, w)
 		}
 	}
@@ -28,11 +32,15 @@ func warnings(v View) string {
 		fmt.Fprintf(&b, "\n\n**Warning W%d:** %s may clash with %s\n\n%s", w.Number, "`"+w.Mine.String()+"`", "`"+w.Other.String()+"`",
 			fenced(wrap(w.Mine.String()+"  ", w.Text)+wrap(w.Other.String()+"  ", w.Other.Text)+"\n"+wrap("Why (written by AI): ", w.Why)))
 	}
-	if n := len(open) - maxWarnings; n > 0 {
-		fmt.Fprintf(&b, "\n\nThere are %d more warnings. They appear here when others are solved.", n)
+	if len(open) > maxWarnings {
+		var more []string
+		for _, w := range open[maxWarnings:] {
+			more = append(more, fmt.Sprintf("W%d", w.Number))
+		}
+		b.WriteString("\n\nMore warnings: " + cut(more) + ". Their text appears here when others are solved.")
 	}
 	if len(open) > 0 {
-		b.WriteString("\n\nTo solve a warning, change one of the two issues. An active clause changes only through another issue with a line like `Supersedes: #1.2`.")
+		b.WriteString("\n\nTo solve a warning, change one of the two issues. An active clause changes only through another issue with a line like `Supersedes: #1.2`. If it is no problem, an approver writes `/pit dismiss W4 <reason>` with the number of the warning.")
 	}
 	c := v.Comparison
 	for i, w := range earlier {
@@ -44,7 +52,10 @@ func warnings(v View) string {
 		if c.Requirement != nil && len(c.Left) == 0 {
 			b.WriteString(", and was not found again")
 		}
-		b.WriteString(". Check it before you approve.\n\n" + fenced(wrap("Earlier text: ", w.Text)+wrap(w.Other.String()+": ", w.Other.Text)))
+		b.WriteString(". Check it before you approve, or dismiss it.\n\n" + fenced(wrap("Earlier text: ", w.Text)+wrap(w.Other.String()+": ", w.Other.Text)))
+	}
+	if len(dismissed) > 0 {
+		b.WriteString("\n\nDismissed by an approver: " + cut(dismissed) + ".")
 	}
 	if current(v) {
 		b.WriteString(compared(c))
@@ -78,17 +89,23 @@ func compared(c store.Comparison) string {
 		text += " "
 	}
 	var names []string
-	for _, o := range c.Left[:min(len(c.Left), maxLeft)] {
+	for _, o := range c.Left {
 		names = append(names, "`"+o.String()+"`")
 	}
-	list := strings.Join(names, ", ")
-	if n := len(c.Left) - maxLeft; n > 0 {
-		list += fmt.Sprintf(" and %d more", n)
-	}
+	list := cut(names)
 	if c.Reason == "" {
 		return text + "**Not compared yet** with " + list + "."
 	}
 	return text + fmt.Sprintf("**Not compared** with %s, because %s.", list, c.Reason)
+}
+
+// cut returns a list for a sentence.
+func cut(names []string) string {
+	list := strings.Join(names[:min(len(names), maxNames)], ", ")
+	if n := len(names) - maxNames; n > 0 {
+		list += fmt.Sprintf(" and %d more", n)
+	}
+	return list
 }
 
 func count(n int) string {

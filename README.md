@@ -56,7 +56,7 @@ For something that already exists, write `/pit approve <code> baseline`. Its cla
 - To end an active clause, write `/pit retire #12.2 <reason>` on any issue or pull request.
 - If you revert a pull request, its clauses stay active. Retire them yourself.
 
-**Warnings.** Pit asks the AI if the clauses of an issue clash with the active clauses, or with approved clauses of other open issues. It asks when there is a new draft, and again for clauses that become approved or active later. The comment shows each possible clash with both clauses and the reason, and says what was not compared and why. The AI can miss a clash, so Pit never says that all is well. A warning blocks nothing yet. It ends when one of the clauses is retired or replaced, or when an approver accepts a changed text. After the approval of both issues, both show it.
+**Warnings.** Pit asks the AI if the clauses of an issue clash with the active clauses, or with approved clauses of other open issues. It asks when there is a new draft, and again for clauses that become approved or active later. The comment shows each possible clash with both clauses and the reason, and says what was not compared and why. The AI can miss a clash, so Pit never says that all is well. A warning blocks nothing yet. It ends when one of the clauses is retired or replaced, or when an approver accepts a changed text. If it is no problem, an approver writes `/pit dismiss W4 <reason>` on any issue or pull request. The warning then stays dismissed while both clauses have the same words. After the approval of both issues, both issues and the pull requests that name them show it.
 
 Pit does not compare pull requests with the clauses yet.
 
@@ -69,7 +69,7 @@ Pit does not compare pull requests with the clauses yet.
 
 Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`.
 
-**Commands.** An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve` and `retire` work now, the others come with later versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
+**Commands.** An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve`, `retire` and `dismiss` work now, the others come with later versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 
 **Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. A merge into another branch activates no clause.
 

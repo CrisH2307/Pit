@@ -123,6 +123,15 @@ func pull(v View) string {
 	inactive := false
 	for _, l := range v.Links {
 		text += fmt.Sprintf("\n- Requirement #%d: %s", l.Issue, state(l))
+		var names []string
+		for _, w := range l.Warnings {
+			if !w.Dismissed {
+				names = append(names, fmt.Sprintf("W%d (`%s` and `%s`)", w.Number, w.Mine, w.Other))
+			}
+		}
+		if len(names) > 0 {
+			text += ". Open warnings, see the issue: " + cut(names)
+		}
 		inactive = inactive || l.Requirement == nil || !l.Requirement.Active
 	}
 	if v.State != domain.Merged || !inactive {

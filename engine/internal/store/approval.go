@@ -98,8 +98,8 @@ func retire(ctx context.Context, tx pgx.Tx, c Clause, reason string) (issue int6
 	return issue, err
 }
 
-// ShowRequirement asks for new comments on an issue, on the pull requests that name it, and on the issues that share a
-// warning with it.
+// ShowRequirement asks for new comments on an issue, on the issues that share a warning with it, and on the pull
+// requests that name it. The pull requests of the others show a warning only if both issues were approved.
 func ShowRequirement(ctx context.Context, tx pgx.Tx, issue int64) error {
 	return show(ctx, tx, false, issue)
 }
@@ -121,14 +121,19 @@ func ClausesChanged(ctx context.Context, tx pgx.Tx, issues ...int64) error {
 func show(ctx context.Context, tx pgx.Tx, everywhere bool, issues ...int64) error {
 	comment := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, Comment) }
 	return forEach(ctx, tx, comment, `
-		SELECT unnest($1::bigint[]) UNION
-		SELECT two_item FROM warnings WHERE one_item = ANY($1) UNION
-		SELECT one_item FROM warnings WHERE two_item = ANY($1) UNION
+		WITH approved AS (
+			SELECT DISTINCT w.repo_id FROM requirements r JOIN work_items w ON w.id = r.work_item_id
+			WHERE w.id = ANY($1) AND r.approved_at IS NOT NULL),
+		near AS (
+			SELECT unnest($1::bigint[]) AS id UNION
+			SELECT two_item FROM warnings WHERE one_item = ANY($1) UNION
+			SELECT one_item FROM warnings WHERE two_item = ANY($1))
+		SELECT id FROM near UNION
 		SELECT l.work_item_id FROM links l JOIN work_items pr ON pr.id = l.work_item_id
-		JOIN work_items w ON w.repo_id = pr.repo_id AND w.number = l.issue WHERE w.id = ANY($1) UNION
+		JOIN work_items w ON w.repo_id = pr.repo_id AND w.number = l.issue
+		WHERE w.id = ANY($1) OR w.id IN (SELECT id FROM near) AND w.repo_id IN (SELECT repo_id FROM approved) UNION
 		SELECT o.work_item_id FROM current_requirements o WHERE $2 AND o.in_use AND (o.activated_at IS NULL OR o.not_compared <> '')
-			AND EXISTS (SELECT FROM requirements r JOIN work_items w ON w.id = r.work_item_id
-				WHERE w.id = ANY($1) AND w.repo_id = o.repo_id AND r.approved_at IS NOT NULL)`, issues, everywhere)
+			AND o.repo_id IN (SELECT repo_id FROM approved)`, issues, everywhere)
 }
 
 func saveLinks(ctx context.Context, tx pgx.Tx, workItemID int64, issues []int) error {
@@ -232,7 +237,8 @@ type Link struct {
 	Landed      bool
 	Known       bool // Pit knows an issue with this number.
 	Requirement *Requirement
-	SameText    bool // The requirement is about the current text of the issue.
+	SameText    bool      // The requirement is about the current text of the issue.
+	Warnings    []Warning // Only if an approver accepted the requirement. Otherwise a draft could fill pull requests with warnings.
 }
 
 // Links returns what a pull request names, by number.
@@ -267,6 +273,11 @@ func (s *Store) Links(ctx context.Context, workItemID int64) ([]Link, error) {
 		if l.Requirement != nil {
 			if l.SameText, err = SameText(ctx, s.pool, *ids[i], l.Requirement, nil); err != nil {
 				return nil, err
+			}
+			if l.Requirement.Approved {
+				if l.Warnings, err = s.Warnings(ctx, *ids[i]); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
