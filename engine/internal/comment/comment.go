@@ -37,21 +37,17 @@ const (
 	maxRounds  = 5
 )
 
-// Write makes the comment on GitHub equal to the newest snapshot.
+// Write makes the comment on GitHub show what the database knows.
 func Write(gh GitHub, db *store.Store) jobs.Handler {
 	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
-		snap, err := db.Snapshot(ctx, j.WorkItemID)
+		view, err := load(ctx, db, j.WorkItemID)
 		if err != nil {
 			return nil, err
 		}
-		if snap.State == domain.Gone {
+		if view.State == domain.Gone {
 			return func(pgx.Tx) error { return nil }, nil
 		}
-		answer, err := db.LastAnswer(ctx, j.WorkItemID)
-		if err != nil {
-			return nil, err
-		}
-		wrote, higher, err := converge(ctx, gh, snap, answer, func() error {
+		wrote, higher, err := converge(ctx, gh, view, func() error {
 			return db.BeforeWrite(ctx, j, writeTime, checkAfter)
 		})
 		if err != nil {
@@ -80,33 +76,33 @@ func Check(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
 }
 
 // converge looks at GitHub and repairs one thing, until a look finds nothing to repair. If GitHub shows a higher
-// revision than the snapshot, it writes nothing and returns that revision.
-func converge(ctx context.Context, gh GitHub, snap store.Snapshot, answer string, mayWrite func() error) (wrote bool, higher int, err error) {
-	want := Text(snap, answer)
+// revision than the database, it writes nothing and returns that revision.
+func converge(ctx context.Context, gh GitHub, v View, mayWrite func() error) (wrote bool, higher int, err error) {
+	want := Text(v)
 	created := false
 	for range maxRounds {
-		all, err := gh.Comments(ctx, snap.Number)
+		all, err := gh.Comments(ctx, v.Number)
 		if err != nil {
 			return wrote, 0, err
 		}
 		var mine []github.Comment // oldest first
 		for _, c := range all {
-			if item, revision := marker(c.Body); item == snap.Number {
+			if item, revision := marker(c.Body); item == v.Number {
 				mine = append(mine, c)
 				higher = max(higher, revision)
 			}
 		}
-		if higher > snap.Seq {
+		if higher > v.Seq {
 			return wrote, higher, nil
 		}
 
 		var repair func() error
 		switch {
-		case len(mine) == 0 && (snap.State != domain.Open && answer == "" || created):
+		case len(mine) == 0 && (v.State != domain.Open && v.Answer == "" || created):
 			// Pit does not start a comment on something that is closed, except to answer a command. And if GitHub does not show a new comment yet,
 			// a second one would be wrong. The later check looks again.
 		case len(mine) == 0:
-			repair = func() error { created = true; return gh.CreateComment(ctx, snap.Number, want) }
+			repair = func() error { created = true; return gh.CreateComment(ctx, v.Number, want) }
 		case len(mine) > 1:
 			repair = func() error { return gh.DeleteComment(ctx, mine[len(mine)-1].ID) }
 		case mine[0].Body != want:
@@ -124,7 +120,7 @@ func converge(ctx context.Context, gh GitHub, snap store.Snapshot, answer string
 			return wrote, 0, err
 		}
 	}
-	return wrote, 0, fmt.Errorf("the comment on item %d keeps changing", snap.Number)
+	return wrote, 0, fmt.Errorf("the comment on item %d keeps changing", v.Number)
 }
 
 var markerLine = regexp.MustCompile(`^<!-- pit item=(\d+) revision=(\d+) -->`)
@@ -144,21 +140,4 @@ func marker(body string) (item, revision int) {
 		revision = 0 // The text is then wrong and gets repaired.
 	}
 	return item, revision
-}
-
-// Text is the whole comment. The answer is the one to the last command, or empty. The comment holds no text from
-// people, so it cannot mention anybody.
-func Text(s store.Snapshot, answer string) string {
-	what, head := "issue", ""
-	if s.IsPR {
-		what = "pull request"
-		if s.HeadSHA != "" {
-			head = fmt.Sprintf(", head `%.7s`", s.HeadSHA)
-		}
-	}
-	if answer != "" {
-		answer = "\n\nLast command: " + answer
-	}
-	return fmt.Sprintf("<!-- pit item=%d revision=%d -->\n**Pit** is watching this %s. It cannot check anything yet.\n\nRevision %d, %s%s%s",
-		s.Number, s.Seq, what, s.Seq, s.State, head, answer)
 }
