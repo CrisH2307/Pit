@@ -48,7 +48,7 @@ The engine copies the issues and pull requests into its database and looks for c
 
 1. An approver reads the draft and writes the command from Pit's comment, for example `/pit approve k7mq2x4d`. The code belongs to exactly this text. If the text of the issue changes, the approval ends, and the new draft has a new code.
 2. A pull request names the issue with a line `Requirement: #12` in its description. Use one issue per pull request.
-3. When the pull request is merged into the target branch, the clauses become active. From then on, an edit of the issue does not change them.
+3. When the pull request is merged into the target branch after the approval, the clauses become active. From then on, an edit of the issue does not change them.
 
 For something that already exists, write `/pit approve <code> baseline`. Its clauses are active at once.
 
