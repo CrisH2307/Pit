@@ -109,12 +109,15 @@ func (p *pit) work() (n int) {
 func (p *pit) saved() []domain.Item {
 	p.Helper()
 	rows, err := p.sql.Query(p.Context(), `
-		SELECT DISTINCT ON (w.number) w.number, is_pr, state, title, body, head_sha
+		SELECT DISTINCT ON (w.number) w.number, is_pr, state, title, body, head_sha, base_branch
 		FROM work_items w JOIN snapshots s ON s.work_item_id = w.id ORDER BY w.number, seq DESC`)
 	if err != nil {
 		p.Fatal(err)
 	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[domain.Item])
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (it domain.Item, err error) {
+		err = row.Scan(&it.Number, &it.IsPR, &it.State, &it.Title, &it.Body, &it.HeadSHA, &it.BaseBranch)
+		return it, err
+	})
 	if err != nil {
 		p.Fatal(err)
 	}
@@ -133,7 +136,7 @@ func (p *pit) mustEqualGitHub() {
 	want := p.fake.Items()
 	for i := range min(len(want), len(saved)) {
 		if want[i].State != domain.Open && saved[i].HeadSHA == "" {
-			want[i].HeadSHA = "" // The list of closed pull requests has no heads.
+			want[i].Head = domain.Head{} // The list of closed pull requests has no heads.
 		}
 	}
 	if !slices.Equal(saved, want) {
@@ -586,5 +589,42 @@ func TestStopReturnsTheJob(t *testing.T) {
 	p.runner.Run(ctx)
 	if n := p.count(`SELECT count(*) FROM jobs WHERE state = 'pending' AND attempts = 0`); n != 1 {
 		t.Fatal("the job did not go back to the queue")
+	}
+}
+
+func TestBaseBranchIsSaved(t *testing.T) {
+	p := start(t)
+	pr := p.fake.Open("a change", true)
+	p.poll(true)
+	if got := p.saved()[0].BaseBranch; got != githubtest.DefaultBranch {
+		t.Fatalf("base branch = %q", got)
+	}
+	p.fake.Edit(pr, func(it *domain.Item) { it.BaseBranch = "other" })
+	p.poll(false)
+	p.work()
+	if got := p.saved()[0].BaseBranch; got != "other" {
+		t.Fatalf("base branch = %q after it changed", got)
+	}
+	p.fake.Edit(pr, func(it *domain.Item) { it.State = domain.Merged })
+	p.poll(false)
+	p.work()
+	if got := p.saved()[0]; got.BaseBranch != "other" || got.State != domain.Merged {
+		t.Fatalf("after the merge: %+v", got)
+	}
+}
+
+func TestTargetBranch(t *testing.T) {
+	for set, want := range map[string]string{"": githubtest.DefaultBranch, "qa": "qa"} {
+		p := start(t)
+		p.poller.Target = set
+		p.poll(true)
+		p.poll(false) // This one does not read the default branch and must keep the old value.
+		var got string
+		if err := p.sql.QueryRow(t.Context(), `SELECT target_branch FROM repos`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("target branch = %q with the setting %q, want %q", got, set, want)
+		}
 	}
 }

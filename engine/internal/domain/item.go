@@ -13,18 +13,28 @@ const (
 
 // Item is the content of an issue or pull request at one moment.
 type Item struct {
-	Number  int
-	IsPR    bool
-	State   State
-	Title   string
-	Body    string
-	HeadSHA string // Empty for issues. Also empty when it is not known.
+	Number int
+	IsPR   bool
+	State  State
+	Title  string
+	Body   string
+	Head
 }
 
-// Same reports whether two views of an item have the same content. An unknown head SHA is not a difference.
+// Head is the part of a pull request that some lists of GitHub leave out. It is empty for issues.
+type Head struct {
+	HeadSHA    string // Empty when it is not known.
+	BaseBranch string // the branch that it wants to change. Empty when it is not known.
+}
+
+// Same reports whether two views of an item have the same content. An unknown head SHA
+// or base branch is not a difference.
 func (a Item) Same(b Item) bool {
 	if a.HeadSHA == "" || b.HeadSHA == "" {
 		a.HeadSHA, b.HeadSHA = "", ""
+	}
+	if a.BaseBranch == "" || b.BaseBranch == "" {
+		a.BaseBranch, b.BaseBranch = "", ""
 	}
 	return a == b
 }

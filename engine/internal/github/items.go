@@ -39,7 +39,10 @@ func clean(s string) string { return strings.ReplaceAll(s, "\x00", "") }
 type pull struct {
 	Number int
 	Head   struct{ SHA string }
+	Base   struct{ Ref string }
 }
+
+func (p pull) head() domain.Head { return domain.Head{HeadSHA: p.Head.SHA, BaseBranch: p.Base.Ref} }
 
 // Changed lists all issues and pull requests that changed at or after a time, or all of them if it is zero.
 // It also returns GitHub's time from before the list was read. The next call can start there.
@@ -77,12 +80,12 @@ func (c *Client) Changed(ctx context.Context, since time.Time) ([]domain.Item, t
 	return list, start, nil
 }
 
-// Heads returns the head SHA of every open pull request.
-func (c *Client) Heads(ctx context.Context) (map[int]string, error) {
-	heads := map[int]string{}
+// Heads returns the head and the base branch of every open pull request.
+func (c *Client) Heads(ctx context.Context) (map[int]domain.Head, error) {
+	heads := map[int]domain.Head{}
 	err := pages(ctx, c, c.path("/pulls?state=open&sort=created&direction=asc&per_page=100"), func(_ http.Header, page []pull) error {
 		for _, p := range page {
-			heads[p.Number] = p.Head.SHA
+			heads[p.Number] = p.head()
 		}
 		return nil
 	})
@@ -108,7 +111,7 @@ func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
 		if _, err := c.do(ctx, http.MethodGet, c.path("/pulls/%d", number), nil, &p); err != nil {
 			return domain.Item{}, err
 		}
-		it.HeadSHA = p.Head.SHA
+		it.Head = p.head()
 	}
 	return it, nil
 }

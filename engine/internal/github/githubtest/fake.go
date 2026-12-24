@@ -26,6 +26,9 @@ import (
 // Repo is the name of the repository in the fake.
 const Repo = "Owner/Repo"
 
+// DefaultBranch is the default branch of the fake.
+const DefaultBranch = "main"
+
 // AppID is the App that the fake accepts.
 const AppID = "42"
 
@@ -55,6 +58,8 @@ type Comment struct {
 	Item   int
 	Author string
 	Body   string
+
+	created, updated time.Time
 }
 
 // Server holds the state. Its methods are safe for use by many goroutines.
@@ -99,7 +104,7 @@ func (s *Server) Open(title string, isPR bool) int {
 	s.next++
 	it := &item{Item: domain.Item{Number: s.next, IsPR: isPR, State: domain.Open, Title: title}}
 	if isPR {
-		it.HeadSHA = sha()
+		it.Head = domain.Head{HeadSHA: sha(), BaseBranch: DefaultBranch}
 	}
 	s.items[s.next] = it
 	s.touch(it)
@@ -142,9 +147,21 @@ func (s *Server) AddComment(number int, author, body string) int64 {
 
 func (s *Server) addComment(number int, author, body string) int64 {
 	s.nextID++
-	s.comments = append(s.comments, Comment{s.nextID, number, author, body})
 	s.touch(s.items[number])
+	s.comments = append(s.comments, Comment{s.nextID, number, author, body, s.now, s.now})
 	return s.nextID
+}
+
+// EditComment changes the text of any comment, as its author or a maintainer can do.
+func (s *Server) EditComment(id int64, body string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.editComment(slices.IndexFunc(s.comments, func(c Comment) bool { return c.ID == id }), body)
+}
+
+func (s *Server) editComment(i int, body string) {
+	s.touch(s.items[s.comments[i].Item])
+	s.comments[i].Body, s.comments[i].updated = body, s.now
 }
 
 // DelayComments hides the newest comment in the next lists. GitHub does not promise to show it at once.
@@ -259,7 +276,7 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 		answer(w, 201, map[string]any{"token": token})
 	}))
 	mux.HandleFunc("GET "+repo, s.signedIn(func(w http.ResponseWriter, r *http.Request) {
-		answer(w, 200, map[string]any{"full_name": Repo})
+		answer(w, 200, map[string]any{"full_name": Repo, "default_branch": DefaultBranch})
 	}))
 	mux.HandleFunc("GET "+repo+"/issues", s.signedIn(s.listIssues))
 	mux.HandleFunc("GET "+repo+"/pulls", s.signedIn(s.listPulls))
@@ -302,8 +319,7 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 	}))
 	mux.HandleFunc("PATCH "+repo+"/issues/comments/{id}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		if i := s.ownComment(r); i >= 0 {
-			s.comments[i].Body = body(r)
-			s.touch(s.items[s.comments[i].Item])
+			s.editComment(i, body(r))
 			answer(w, 200, map[string]any{})
 			return
 		}
@@ -338,14 +354,20 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, want func(
 		s.delay--
 		late = s.nextID
 	}
+	q := r.URL.Query()
+	since, _ := time.Parse(time.RFC3339, q.Get("since"))
 	for _, c := range s.comments {
-		if want(c) && c.ID < late {
+		if want(c) && c.ID < late && !c.updated.Before(since) {
 			list = append(list, c)
 		}
+	}
+	if q.Get("sort") == "updated" && q.Get("direction") == "desc" {
+		slices.SortStableFunc(list, func(a, b Comment) int { return b.updated.Compare(a.updated) })
 	}
 	page(w, r, s.URL, list, func(c Comment) any {
 		return map[string]any{
 			"id": c.ID, "body": c.Body, "user": map[string]any{"login": c.Author},
+			"created_at": c.created, "updated_at": c.updated,
 			"issue_url": fmt.Sprintf("%s/repos/%s/issues/%d", s.URL, Repo, c.Item),
 		}
 	})
@@ -497,7 +519,7 @@ func issue(it *item) any {
 }
 
 func pull(it *item) any {
-	return map[string]any{"number": it.Number, "head": map[string]any{"sha": it.HeadSHA}}
+	return map[string]any{"number": it.Number, "head": map[string]any{"sha": it.HeadSHA}, "base": map[string]any{"ref": it.BaseBranch}}
 }
 
 func answer(w http.ResponseWriter, code int, v any) {
