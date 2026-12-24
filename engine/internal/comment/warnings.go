@@ -37,16 +37,18 @@ func warnings(v View) string {
 	c := v.Comparison
 	for i, w := range earlier {
 		if i == maxWarnings {
-			fmt.Fprintf(&b, "\n\n%d more warnings were open on the earlier text.", len(earlier)-i)
+			fmt.Fprintf(&b, "\n\n%d more warnings were open on an earlier text.", len(earlier)-i)
 			break
 		}
-		fmt.Fprintf(&b, "\n\n**W%d** was open on the earlier text, because of %s", w.Number, "`"+w.Other.String()+"`")
+		fmt.Fprintf(&b, "\n\n**W%d** was open on an earlier text", w.Number)
 		if c.Requirement != nil && len(c.Left) == 0 {
 			b.WriteString(", and was not found again")
 		}
-		b.WriteString(". Check it before you approve.")
+		b.WriteString(". Check it before you approve.\n\n" + fenced(wrap("Earlier text: ", w.Text)+wrap(w.Other.String()+": ", w.Other.Text)))
 	}
-	b.WriteString(compared(c))
+	if current(v) {
+		b.WriteString(compared(c))
+	}
 	return b.String()
 }
 
@@ -55,8 +57,14 @@ func compared(c store.Comparison) string {
 	if c.Requirement == nil {
 		return ""
 	}
+	if c.Requirement.Active && c.Reason == "" {
+		c.Left = nil // The other issue says it. Pit does not write a new comment here for each new clause of the repository.
+		if c.Done == 0 {
+			return ""
+		}
+	}
 	if c.Done == 0 && len(c.Left) == 0 {
-		return "\n\nNo other issue has an active or approved clause, so there was nothing to compare."
+		return "\n\nThere is no other active or approved clause to compare with."
 	}
 	text := "\n\n"
 	if c.Done > 0 {
@@ -69,10 +77,6 @@ func compared(c store.Comparison) string {
 		}
 		text += " "
 	}
-	why := "Pit compares them now"
-	if c.Reason != "" {
-		why = "because " + c.Reason
-	}
 	var names []string
 	for _, o := range c.Left[:min(len(c.Left), maxLeft)] {
 		names = append(names, "`"+o.String()+"`")
@@ -81,7 +85,10 @@ func compared(c store.Comparison) string {
 	if n := len(c.Left) - maxLeft; n > 0 {
 		list += fmt.Sprintf(" and %d more", n)
 	}
-	return text + fmt.Sprintf("**Not compared** with %s: %s.", list, why)
+	if c.Reason == "" {
+		return text + "**Not compared yet** with " + list + "."
+	}
+	return text + fmt.Sprintf("**Not compared** with %s, because %s.", list, c.Reason)
 }
 
 func count(n int) string {

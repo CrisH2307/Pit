@@ -68,10 +68,15 @@ func Text(v View) string {
 
 const byHand = "You can also write the clauses yourself, as a list below a heading `Requirements`."
 
+// current reports if Pit has read the current text of the issue, or if that text does not matter any more.
+func current(v View) bool {
+	r := v.Requirement
+	return r != nil && (r.Active || r.TextHash == domain.TextHash(v.Title, v.HTML))
+}
+
 // issue returns the text about the clauses, and the text that comes after the warnings.
 func issue(v View) (text, next string) {
 	r := v.Requirement
-	same := r != nil && r.TextHash == domain.TextHash(v.Title, v.HTML)
 	switch {
 	case r != nil && r.Active:
 		text = fmt.Sprintf("**Pit: ACTIVE** requirement #%d\n\n%s\n\nThese clauses count now", v.Number, block(v.Number, r))
@@ -85,7 +90,7 @@ func issue(v View) (text, next string) {
 		return text, ""
 	case !v.Drafting:
 		return "**Pit** has not read this issue yet. It reads the issue after the next edit, or when it is opened again.", ""
-	case !same:
+	case !current(v):
 		return "**Pit: Rechecking.** The text is new or has changed.", ""
 	case r.Reason != "" && r.Again:
 		when := "later"

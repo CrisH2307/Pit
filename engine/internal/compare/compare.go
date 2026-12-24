@@ -66,7 +66,7 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		}
 		r, group := c.Requirement, c.Left[:min(len(c.Left), groupSize)]
 		answer := ai.Answer{Reason: "no AI is set up"}
-		if model != nil {
+		for model != nil {
 			input, err := question(number, r, group)
 			if err != nil {
 				return nil, err
@@ -79,6 +79,10 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			if err != nil {
 				return nil, err
 			}
+			if answer.Reason != store.TooExpensive || len(group) == 1 {
+				break
+			}
+			group = group[:len(group)/2] // This was no call.
 		}
 		if answer.Reason != "" {
 			return func(tx pgx.Tx) error {
@@ -87,7 +91,7 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 						return err
 					}
 				}
-				if ok, err := store.NotCompared(ctx, tx, j.WorkItemID, r, answer.Reason); err != nil || !ok || c.Reason == answer.Reason {
+				if ok, err := store.NotCompared(ctx, tx, j.WorkItemID, r, answer.Reason); err != nil || !ok {
 					return err
 				}
 				return store.ShowRequirement(ctx, tx, j.WorkItemID)

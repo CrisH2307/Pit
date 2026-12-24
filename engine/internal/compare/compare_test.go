@@ -38,15 +38,19 @@ type call struct {
 
 // model finds a clash if one text contains "delete" and the other one "keep". It can also give a fixed answer.
 type model struct {
-	calls  []call
-	blind  bool
-	answer *ai.Answer
+	calls   []call
+	blind   bool
+	answer  *ai.Answer
+	largest int // how many old clauses the budget allows. 0 is any number
 }
 
 func (m *model) Ask(_ context.Context, q ai.Question) (ai.Answer, error) {
 	c := call{Question: q}
 	if err := json.Unmarshal([]byte(q.Input), &c); err != nil {
 		return ai.Answer{}, err
+	}
+	if m.largest != 0 && len(c.Old) > m.largest {
+		return ai.Answer{Reason: store.TooExpensive}, nil
 	}
 	m.calls = append(m.calls, c)
 	if m.answer != nil {
@@ -245,7 +249,7 @@ const (
 func TestAC16_NewIssueAgainstAnActiveClause(t *testing.T) {
 	p := start(t)
 	one := p.issue("", keep, "Something else")
-	p.shows(one, "No other issue has an active or approved clause")
+	p.shows(one, "There is no other active or approved clause")
 	p.approve(one, " baseline")
 	p.asked(0)
 	two := p.issue("", remove)
@@ -280,7 +284,7 @@ func TestAC11_NoAnswerIsNeverGoodNews(t *testing.T) {
 		answer ai.Answer
 		want   string
 	}{
-		"slow":         {ai.Answer{Reason: "the AI took too long", Again: time.Minute}, "**Not compared** with `#1.1`: because the AI took too long."},
+		"slow":         {ai.Answer{Reason: "the AI took too long", Again: time.Minute}, "**Not compared** with `#1.1`, because the AI took too long."},
 		"no budget":    {ai.Answer{Reason: "the AI budget for today is used up", Again: time.Hour}, "because the AI budget for today is used up."},
 		"broken JSON":  {ai.Answer{Output: "All good!"}, "because the AI gave a wrong answer."},
 		"wrong number": {ai.Answer{Output: `{"clashes": [{"new": "#2.1", "old": "#9.9", "new_quote": "delete", "old_quote": "keep", "why": "x"}]}`}, "not usable"},
@@ -311,7 +315,7 @@ func TestWithoutAnAI(t *testing.T) {
 	p.runner.Handlers[store.Compare] = compare.Run(p.db, nil, func(string) bool { return true })
 	p.approve(p.issue("", keep), " baseline")
 	two := p.issue("", remove)
-	p.shows(two, "**Not compared** with `#1.1`: because no AI is set up.")
+	p.shows(two, "**Not compared** with `#1.1`, because no AI is set up.")
 	// The next start has an AI.
 	p.runner.Handlers[store.Compare] = compare.Run(p.db, p.ai, func(string) bool { return true })
 	if err := p.db.CompareAgain(t.Context()); err != nil {
@@ -341,7 +345,7 @@ func TestWarningsDoNotDisappearByChance(t *testing.T) {
 
 	// The words change, and the AI does not find the clash again.
 	p.rewrite(two, "", "Users may delete their profile")
-	p.shows(two, "**W1** was open on the earlier text, because of `#1.1`, and was not found again. Check it before you approve.")
+	p.shows(two, "**W1** was open on an earlier text, and was not found again. Check it before you approve.\n\n```\nEarlier text: "+remove+"\n#1.1: "+keep+"\n```")
 	p.hides(two, "Warning W1")
 
 	// It finds it after the next edit. The number stays.
@@ -353,7 +357,7 @@ func TestWarningsDoNotDisappearByChance(t *testing.T) {
 	// While the AI is off, the old warning stays visible.
 	p.ai.answer = &ai.Answer{Reason: "the AI is off", Again: time.Hour}
 	p.rewrite(two, "", "Users may delete a lot")
-	p.shows(two, "**W1** was open on the earlier text, because of `#1.1`. Check it", "Not compared")
+	p.shows(two, "**W1** was open on an earlier text. Check it", "Not compared")
 	p.hides(two, "not found again")
 
 	// An approver accepts the text.
@@ -369,6 +373,117 @@ func TestWarningsDoNotDisappearByChance(t *testing.T) {
 	// The words that had the warning are back.
 	p.rewrite(two, "", "Users may delete all")
 	p.shows(two, warn)
+}
+
+func TestDecoyDoesNotHideAClash(t *testing.T) {
+	for name, clauses := range map[string][]string{
+		"below": {"Users can erase their account", "Admins can delete test invoices"},
+		"above": {"Admins can delete test invoices", "Users can erase their account"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := start(t)
+			p.approve(p.issue("", keep), " baseline")
+			two := p.issue("", remove)
+			p.rewrite(two, "", clauses...)
+			p.shows(two, "**Warning W", "Admins can delete", "**W1** was open on an earlier text", "Earlier text: "+remove)
+			p.hides(two, "Warning W1")
+		})
+	}
+}
+
+func TestOneNewClauseForTwoOldOnes(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove, "Admins can delete invoices")
+	p.rewrite(two, "", "Guests can delete a cart")
+	p.shows(two, "**W1** was open", "**W2** was open", "Warning W3")
+}
+
+// The comment names every clause, also if the reason is the same as before.
+func TestNotComparedIsUpToDate(t *testing.T) {
+	p := start(t)
+	p.runner.Handlers[store.Compare] = compare.Run(p.db, nil, func(string) bool { return true })
+	one := p.issue("", keep)
+	p.approve(one, " baseline")
+	two := p.issue("", remove)
+	p.shows(two, "`#1.1`, because")
+	p.approve(p.issue("", "Another"), " baseline")
+	p.shows(two, "`#3.1`, `#1.1`, because")
+	p.shows(3, "**Not compared** with `#1.1`, because")
+	p.say(two, "/pit retire #1.1 not needed")
+	p.shows(two, "with `#3.1`, because")
+	p.hides(3, "Not compared")
+	four := p.issue("", "Approved and then closed")
+	p.approve(four, "")
+	p.shows(two, "`#4.1`")
+	p.state(four, domain.Closed)
+	p.hides(two, "`#4.1`")
+	p.state(four, domain.Open)
+	p.shows(two, "`#4.1`")
+	p.rewrite(four, "", "A new draft")
+	p.hides(two, "`#4.1`")
+}
+
+func TestActiveIssueStaysUpToDate(t *testing.T) {
+	p := start(t)
+	one := p.issue("", keep)
+	p.approve(one, " baseline")
+	p.hides(one, "There is no other")
+	p.ai.answer = &ai.Answer{Reason: "the AI is off", Again: time.Hour}
+	p.approve(p.issue("", "Another"), "")
+	p.edit(one, func(it *domain.Item) { it.Title = "New title" })
+	p.shows(one, "**Not compared** with `#2.1`, because the AI is off.")
+	p.ai.answer = nil
+	p.exec(`UPDATE jobs SET run_after = now() WHERE kind = 'compare' AND work_item_id = (SELECT id FROM work_items WHERE number = 2)`)
+	p.work()
+	p.hides(one, "There is no other", "Not compared")
+}
+
+func TestIncompleteAnswerShowsOnBothIssues(t *testing.T) {
+	p := start(t)
+	one := p.issue("", keep)
+	p.approve(one, "")
+	p.ai.answer = &ai.Answer{Output: `{"clashes": [{"new": "#2.1", "old": "#1.1", "new_quote": "remove", "old_quote": "keep", "why": "x"}]}`}
+	two := p.issue("", remove)
+	p.approve(two, "")
+	p.shows(two, "not usable")
+	p.shows(one, "not usable")
+}
+
+func TestReplacedClauseNeedsNoSecondComparison(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep, "Another"), " baseline")
+	p.approve(p.issue("Supersedes: #1.1", remove), "")
+	p.asked(1)
+	if err := p.db.CompareAgain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p.work()
+	p.asked(0)
+}
+
+func TestEditIsNotComparedYet(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", keep), " baseline")
+	two := p.issue("", remove)
+	run := p.runner.Handlers[store.Draft]
+	delete(p.runner.Handlers, store.Draft)
+	p.rewrite(two, "", "New")
+	p.shows(two, "Rechecking", warn)
+	p.hides(two, "Compared with")
+	p.runner.Handlers[store.Draft] = run
+	p.work()
+	p.shows(two, "Compared with")
+}
+
+func TestSmallBudgetMakesSmallerGroups(t *testing.T) {
+	p := start(t)
+	p.approve(p.issue("", numbers(20)...), " baseline")
+	p.ai.largest = 6
+	two := p.issue("", remove)
+	p.shows(two, "Compared with 20 active")
+	p.ai.largest = -1
+	p.shows(p.issue("", remove), "because one analysis of this text can cost more")
 }
 
 func TestWhatClosesAWarning(t *testing.T) {
@@ -404,7 +519,7 @@ func TestSupersededClauseIsNotCompared(t *testing.T) {
 	p.approve(p.issue("", keep), " baseline")
 	two := p.issue("Supersedes: #1.1", remove)
 	p.asked(0)
-	p.shows(two, "nothing to compare")
+	p.shows(two, "There is no other active")
 }
 
 // One comparison is enough for two approved issues. Both comments must know about it.
@@ -432,7 +547,7 @@ func TestApprovedClausesOfAClosedIssue(t *testing.T) {
 	p.state(one, domain.Closed)
 	two := p.issue("", remove)
 	p.asked(0)
-	p.shows(two, "No other issue")
+	p.shows(two, "There is no other")
 	p.state(one, domain.Open)
 	p.shows(two, warn)
 	p.state(one, domain.Closed)
@@ -485,7 +600,7 @@ func TestManyClausesWithAStop(t *testing.T) {
 	}
 	p.ai.answer = &ai.Answer{Reason: "the AI is off", Again: time.Hour}
 	p.work()
-	p.shows(n, "Compared with 50 active", "**Not compared** with `#4.11`", "and 50 more: because the AI is off.")
+	p.shows(n, "Compared with 50 active", "**Not compared** with `#4.11`", "and 50 more, because the AI is off.")
 	p.ai.answer = nil
 	if err := p.db.CompareAgain(t.Context()); err != nil {
 		t.Fatal(err)
