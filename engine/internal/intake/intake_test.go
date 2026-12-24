@@ -41,7 +41,8 @@ type pit struct {
 
 func start(t *testing.T) *pit {
 	url := testdb.URL(t)
-	db, err := store.Open(t.Context(), url)
+	log := slog.New(slog.DiscardHandler)
+	db, err := store.Open(t.Context(), url, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,6 @@ func start(t *testing.T) *pit {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log := slog.New(slog.DiscardHandler)
 	return &pit{
 		T: t, fake: fake, sql: sql,
 		poller: &Poller{GitHub: gh, Store: db, Repo: githubtest.Repo, Log: log},

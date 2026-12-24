@@ -62,6 +62,14 @@ func TestRunStopsWhenCancelled(t *testing.T) {
 	}
 }
 
+func TestStopDuringTheStartIsNotAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := run(ctx, env(settings(t)), &bytes.Buffer{}); err != nil {
+		t.Fatalf("run() = %v, want nil", err)
+	}
+}
+
 func TestRunUsesLogLevel(t *testing.T) {
 	vars := settings(t)
 	vars["PIT_LOG_LEVEL"] = "error"

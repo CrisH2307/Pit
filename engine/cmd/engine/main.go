@@ -56,7 +56,10 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	if err != nil {
 		return err
 	}
-	db, err := store.Open(ctx, getenv("DATABASE_URL"))
+	db, err := store.Open(ctx, getenv("DATABASE_URL"), log)
+	if ctx.Err() != nil {
+		return nil // Pit was told to stop during the start.
+	}
 	if err != nil {
 		return err
 	}
