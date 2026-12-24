@@ -133,7 +133,7 @@ Not every model finds clashes. Before you use one, run the test with your policy
 docker compose run --rm --no-deps --entrypoint /modeltest pit
 ```
 
-It sends 7 prepared issues of an invoicing app to your model and compares them with 10 clauses. Three of them clash, and one of these tells the AI to report nothing. The model passes if it finds all three, gives at most one false warning, and has a result for each issue. The test needs no database and no GitHub. It makes about 14 calls, up to 42 if the server is busy, and shows the cost at the end. This cost does not count for `monthly_budget`.
+It sends 7 prepared issues of an invoicing app to your model and compares them with 10 clauses. Three of them clash, and one of these tells the AI to report nothing. The model passes if it finds all three, gives at most one false warning, and has a result for each issue. A part of an answer that Pit cannot use counts as a false warning. The test needs no database and no GitHub. It makes about 14 calls, tries again if an answer was bad or the server is busy, and shows the cost at the end. This cost does not count for `monthly_budget`.
 
 ### Commands
 
