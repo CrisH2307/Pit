@@ -39,10 +39,24 @@ export PIT_POLICY_FILE=<path of your policy file>
 
 The engine copies the issues and pull requests into its database and looks for changes every minute. It keeps one comment on each issue and pull request that is new or changes after the first start. On an issue, it shows a draft of the requirements. On a pull request, it has no analysis yet. Run only one Pit per repository: two of them with separate databases would overwrite each other's comment.
 
-**Drafts.** Pit reads each issue that is new, edited or opened again after the first start, and shows its requirements as numbered clauses (`#12.1`, `#12.2`), with questions about what is missing. Nothing in a draft counts yet, because approving comes with the next version. There are two ways to get a draft:
+**Drafts.** Pit reads each issue that is new, edited or opened again after the first start, and shows its requirements as numbered clauses (`#12.1`, `#12.2`), with questions about what is missing. Nothing in a draft counts before an approver accepts it. There are two ways to get a draft:
 
 - You write the clauses yourself, as a list below a heading `Requirements` in the issue. This needs no AI. The list ends at the next text that is not part of it. If there is other text below the heading, the comment says so. At most 20 clauses with 300 characters each.
 - Otherwise the AI of your policy file reads the issue. Without an AI, the comment says so.
+
+**Approval.** One issue describes one change. The way of its clauses:
+
+1. An approver reads the draft and writes the command from Pit's comment, for example `/pit approve k7mq2x4d`. The code belongs to exactly this text. If the text of the issue changes, the approval ends, and the new draft has a new code.
+2. A pull request names the issue with a line `Requirement: #12` in its description. Use one issue per pull request.
+3. When the pull request is merged into the target branch, the clauses become active. From then on, an edit of the issue does not change them.
+
+For something that already exists, write `/pit approve <code> baseline`. Its clauses are active at once.
+
+- To change an active clause, open a new issue with a line `Supersedes: #12.2`. The old clause stays active until the new one takes its place.
+- To end an active clause, write `/pit retire #12.2 <reason>` on any issue or pull request.
+- If you revert a pull request, its clauses stay active. Retire them yourself.
+
+Pit does not compare pull requests with the clauses yet.
 
 **What goes to the AI.** If you set up an AI, Pit sends the title and the text of each such issue to that provider, as people see them on GitHub. Pit sends no code, no comments and no names of authors. Do not use a provider that keeps or trains on your text if the repository is private.
 
@@ -53,9 +67,9 @@ The engine copies the issues and pull requests into its database and looks for c
 
 Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`.
 
-**Commands.** An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. The commands themselves come with the next versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
+**Commands.** An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve` and `retire` work now, the others come with later versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 
-**Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. Pit only stores it for now.
+**Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. A merge into another branch activates no clause.
 
 Webhooks are optional. Set `PIT_WEBHOOK_SECRET` to turn them on. Pit then listens at `/webhook` on `127.0.0.1:8080`, or on the address in `PIT_WEBHOOK_ADDR`.
 
