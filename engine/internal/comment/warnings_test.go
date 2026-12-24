@@ -26,13 +26,13 @@ func TestLongListsAreCut(t *testing.T) {
 		v.Comparison.Left = append(v.Comparison.Left, clause(5, i))
 	}
 	got := Text(v)
-	for _, want := range []string{"Warning W10:", "There are 2 more warnings.", "**W30** was open", "2 more warnings were open on an earlier text",
+	for _, want := range []string{"Warning W10:", "More warnings: W11, W12. Their text", "**W30** was open", "2 more warnings were open on an earlier text",
 		"Compared with 1 active or approved clause.", "**Not compared yet** with `#5.1`", "`#5.20` and 5 more."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
 	}
-	for _, wrong := range []string{"W11", "W31", "#5.21", "not found again"} {
+	for _, wrong := range []string{"Warning W11", "W31", "#5.21", "not found again"} {
 		if strings.Contains(got, wrong) {
 			t.Errorf("%q in\n%s", wrong, got)
 		}
