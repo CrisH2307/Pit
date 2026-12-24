@@ -106,7 +106,7 @@ func (c *Client) write(ctx context.Context, method, path string, in any) error {
 		c.writes = c.writes[1:]
 	}
 	if n := len(c.writes); n >= writesPerHour {
-		return &Wait{time.Hour - now.Sub(c.writes[0]), "Pit's own limit for writing"}
+		return &Wait{For: time.Hour - now.Sub(c.writes[0]), Reason: "Pit's own limit for writing"}
 	} else if n > 0 {
 		select {
 		case <-ctx.Done():

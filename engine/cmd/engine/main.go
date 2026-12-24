@@ -70,7 +70,7 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	var parts sync.WaitGroup
-	poller := &intake.Poller{GitHub: gh, Store: db, Repo: gh.Repo(), Log: log}
+	poller := &intake.Poller{GitHub: gh, Store: db, Repo: gh.Repo(), Log: log, Every: intake.PollEvery, FullEvery: intake.FullEvery}
 	parts.Go(func() { poller.Run(ctx) })
 	runner := &jobs.Runner{
 		Store: db, Log: log, Idle: time.Second,
@@ -104,14 +104,15 @@ func serve(ctx context.Context, addr string, hook http.Handler) error {
 	mux := http.NewServeMux()
 	mux.Handle("/webhook", hook)
 	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second}
-	stopped := context.AfterFunc(ctx, func() {
-		end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		server.Shutdown(end)
-	})
-	defer stopped()
-	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	failed := make(chan error, 1)
+	go func() { failed <- server.ListenAndServe() }()
+	select {
+	case err := <-failed:
 		return err
+	case <-ctx.Done():
 	}
-	return nil
+	// Let running requests finish before the database closes.
+	end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return server.Shutdown(end)
 }

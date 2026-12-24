@@ -23,12 +23,14 @@ type GitHub interface {
 	AllComments(ctx context.Context) ([]github.Comment, error)
 }
 
+// How often Pit polls, and how often it reads everything.
 const (
-	pollEvery = time.Minute
-	fullEvery = time.Hour
-	// overlap makes each poll read a little more than needed. Repeated items cost nothing.
-	overlap = 2 * time.Minute
+	PollEvery = time.Minute
+	FullEvery = time.Hour
 )
+
+// overlap makes each poll read a little more than needed. Repeated items cost nothing.
+const overlap = 2 * time.Minute
 
 // Poller finds differences between GitHub and the database.
 type Poller struct {
@@ -36,14 +38,16 @@ type Poller struct {
 	Store  *store.Store
 	Repo   string
 	Log    *slog.Logger
+
+	Every, FullEvery time.Duration // PollEvery and FullEvery, except in tests
 }
 
-// Run polls until the context ends. It reads everything at the start and once per hour, and changes every minute.
+// Run polls until the context ends. It reads everything at the start and at each FullEvery, and only changes in between.
 func (p *Poller) Run(ctx context.Context) {
 	var lastFull time.Time
 	for ctx.Err() == nil {
-		full := lastFull.IsZero() || time.Since(lastFull) >= fullEvery
-		wait := pollEvery
+		full := lastFull.IsZero() || time.Since(lastFull) >= p.FullEvery
+		wait := p.Every
 		if err := p.Poll(ctx, full); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -90,6 +94,15 @@ func (p *Poller) Poll(ctx context.Context, full bool) error {
 	if err != nil {
 		return err
 	}
+	if repo.PolledAt.IsZero() {
+		// The first scan must not miss an item, or Pit would later take it for a new one. The second look finds
+		// what a deletion during the first look could hide.
+		again, _, err := p.GitHub.Changed(ctx, time.Time{})
+		if err != nil {
+			return err
+		}
+		items = merge(again, items)
+	}
 	// We have not proved that every push changes the update time of a pull request, so compare all open heads.
 	heads, err := p.GitHub.Heads(ctx)
 	if err != nil {
@@ -112,6 +125,20 @@ func (p *Poller) Poll(ctx context.Context, full bool) error {
 		}
 	}
 	return p.Store.SavePoll(ctx, repo.ID, poll)
+}
+
+// merge adds the items of the second list that the first one does not have.
+func merge(items, more []domain.Item) []domain.Item {
+	have := map[int]bool{}
+	for _, it := range items {
+		have[it.Number] = true
+	}
+	for _, it := range more {
+		if !have[it.Number] {
+			items = append(items, it)
+		}
+	}
+	return items
 }
 
 // Refresh reads the current content of an item and saves it. If it changed, the comment must change too.

@@ -44,8 +44,9 @@ type pull struct {
 // Changed lists all issues and pull requests that changed at or after a time, or all of them if it is zero.
 // It also returns GitHub's time from before the list was read. The next call can start there.
 func (c *Client) Changed(ctx context.Context, since time.Time) ([]domain.Item, time.Time, error) {
-	// Newest first. An item that changes while the pages are read moves to the front. No other item can then
-	// slide onto a page that was already read. The changed item is found by the next call.
+	// Newest first. An item that changes while the pages are read moves to the front, and the next call finds it.
+	// If an item is deleted in that moment, the next one slides onto a page that was already read, and this call
+	// misses it. The hourly full scan repairs that.
 	q := url.Values{"state": {"all"}, "sort": {"updated"}, "direction": {"desc"}, "per_page": {"100"}}
 	if !since.IsZero() {
 		q.Set("since", since.UTC().Format(time.RFC3339))

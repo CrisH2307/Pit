@@ -2,9 +2,12 @@
 package githubtest
 
 import (
+	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -71,13 +74,20 @@ type Server struct {
 	seen     []string
 }
 
-// New starts a server. Its clock is far away from the local one.
+// New starts a server. Its clock is far ahead of the local one.
 func New(t *testing.T) *Server {
 	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}, tokens: map[string]bool{}}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
 	return s
+}
+
+// Advance moves the clock of the server.
+func (s *Server) Advance(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.now = s.now.Add(d)
 }
 
 // Open creates an issue or pull request and returns its number.
@@ -218,14 +228,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 	const repo = "/repos/" + Repo
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+repo+"/installation", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+repo+"/installation", asApp(func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, map[string]any{"id": 7})
-	})
-	mux.HandleFunc("POST /app/installations/7/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /app/installations/7/access_tokens", asApp(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Repositories []string }
+		json.NewDecoder(r.Body).Decode(&in)
+		if _, name, _ := strings.Cut(Repo, "/"); !slices.Equal(in.Repositories, []string{name}) {
+			answer(w, 422, map[string]any{"message": "the token is not limited to one repository"})
+			return
+		}
 		token := sha()
 		s.tokens[token] = true
 		answer(w, 201, map[string]any{"token": token})
-	})
+	}))
 	mux.HandleFunc("GET "+repo, s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, map[string]any{"full_name": Repo})
 	}))
@@ -245,9 +261,9 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(w, 404, map[string]any{"message": "Not Found"})
 	}))
-	mux.HandleFunc("GET /app", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /app", asApp(func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, map[string]any{"slug": strings.TrimSuffix(Bot, "[bot]")})
-	})
+	}))
 	mux.HandleFunc("GET "+repo+"/issues/{number}/comments", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		it := s.find(r)
 		if it == nil {
@@ -320,9 +336,66 @@ func (s *Server) RevokeTokens() {
 	clear(s.tokens)
 }
 
+func bearer(r *http.Request) string {
+	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+}
+
+// asApp accepts only a correct JWT of the App. It compares with the local clock, because the client uses it too.
+func asApp(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := checkJWT(bearer(r)); err != nil {
+			answer(w, 401, map[string]any{"message": err.Error()})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func checkJWT(token string) error {
+	unsigned, sig, _ := cutLast(token, ".")
+	_, payload, _ := strings.Cut(unsigned, ".")
+	signature, err := base64.RawURLEncoding.DecodeString(sig)
+	if err != nil {
+		return err
+	}
+	block, _ := pem.Decode(Key())
+	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256([]byte(unsigned))
+	if err := rsa.VerifyPKCS1v15(&key.PublicKey, crypto.SHA256, sum[:], signature); err != nil {
+		return err
+	}
+	data, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return err
+	}
+	var claims struct {
+		Iss      string
+		Iat, Exp int64
+	}
+	if err := json.Unmarshal(data, &claims); err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	if claims.Iss != AppID || claims.Iat > now || claims.Exp <= now || claims.Exp > now+600 {
+		return fmt.Errorf("wrong claims %+v", claims)
+	}
+	return nil
+}
+
+func cutLast(s, sep string) (before, after string, found bool) {
+	i := strings.LastIndex(s, sep)
+	if i < 0 {
+		return s, "", false
+	}
+	return s[:i], s[i+len(sep):], true
+}
+
 func (s *Server) signedIn(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.tokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")] {
+		if !s.tokens[bearer(r)] {
 			answer(w, 401, map[string]any{"message": "Bad credentials"})
 			return
 		}

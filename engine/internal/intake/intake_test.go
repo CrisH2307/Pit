@@ -131,13 +131,13 @@ func (p *pit) mustEqualGitHub() {
 		}
 	}
 	want := p.fake.Items()
-	if !slices.EqualFunc(saved, want, domain.Item.Same) {
-		p.Fatalf("the database is not equal to GitHub\n got %+v\nwant %+v", saved, want)
-	}
-	for i, it := range saved {
-		if it.State == domain.Open && it.HeadSHA != want[i].HeadSHA {
-			p.Fatalf("item %d has head %q, want %q", it.Number, it.HeadSHA, want[i].HeadSHA)
+	for i := range min(len(want), len(saved)) {
+		if want[i].State != domain.Open && saved[i].HeadSHA == "" {
+			want[i].HeadSHA = "" // The list of closed pull requests has no heads.
 		}
+	}
+	if !slices.Equal(saved, want) {
+		p.Fatalf("the database is not equal to GitHub\n got %+v\nwant %+v", saved, want)
 	}
 }
 
@@ -296,6 +296,138 @@ func chaos(t *testing.T, r *rand.Rand) {
 	if ran := p.work(); ran != 0 {
 		t.Fatalf("%d jobs ran without a change", ran)
 	}
+}
+
+// Only the small polls run here, so the saved time must be right. No poll may start later than a change it missed.
+func TestSmallPollsMissNothing(t *testing.T) {
+	const year = 365 * 24 * time.Hour
+	for name, move := range map[string]time.Duration{"clock behind": -20 * year, "clock ahead": 0} {
+		t.Run(name, func(t *testing.T) {
+			p := start(t)
+			p.fake.Advance(move)
+			for range 12 {
+				p.fake.Open("old", false)
+			}
+			p.poll(true)
+			for round := range 4 {
+				for n := 7; n <= 12; n++ {
+					p.fake.Edit(n, func(it *domain.Item) { it.Body = fmt.Sprint(round) })
+				}
+				// Other items change between two pages. The time on the second page is too late for them.
+				lists := 0
+				p.fake.Before(func(r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/issues") {
+						if lists++; lists == 2 {
+							for n := 1; n <= 3; n++ {
+								p.fake.Edit(n, func(it *domain.Item) { it.Title = fmt.Sprint(round) })
+							}
+							p.fake.Advance(time.Hour)
+						}
+					}
+				})
+				p.poll(false)
+				p.fake.Before(nil)
+				p.work()
+			}
+			p.poll(false)
+			p.work()
+			p.mustEqualGitHub()
+		})
+	}
+}
+
+func TestDeletionDuringTheFirstScan(t *testing.T) {
+	p := start(t)
+	for range 10 {
+		p.fake.Open("old", false)
+	}
+	lists := 0
+	p.fake.Before(func(r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/issues") {
+			if lists++; lists == 2 {
+				p.fake.Delete(10) // It was on the first page, so another item slides there.
+			}
+		}
+	})
+	p.poll(true)
+	p.poll(true)
+	p.work()
+	p.mustEqualGitHub()
+	if n := p.count(`SELECT count(*) FROM jobs j JOIN work_items w ON w.id = work_item_id WHERE number <> 10`); n != 0 {
+		t.Fatalf("Pit took %d old items for new ones", n)
+	}
+}
+
+// A refresh, polls and webhooks work on the same item at the same time.
+func TestNoDeadlock(t *testing.T) {
+	p := start(t)
+	n := p.fake.Open("one", false)
+	p.poll(true)
+	repo, err := p.poller.Store.Repo(t.Context(), githubtest.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.deliver("first", "issues", payload("issue", n))
+	j, err := p.runner.Store.Claim(t.Context(), store.Refresh)
+	if err != nil || j == nil {
+		t.Fatal(j, err)
+	}
+	var others sync.WaitGroup
+	err = p.runner.Store.Finish(t.Context(), j, func(tx pgx.Tx) error { // The job row is locked now.
+		others.Go(func() {
+			if err := p.poller.Store.SaveDelivery(t.Context(), repo.ID, "second", "issues", n); err != nil {
+				t.Error(err)
+			}
+		})
+		time.Sleep(200 * time.Millisecond)
+		_, err := store.SaveItem(t.Context(), tx, j.WorkItemID, domain.Item{Number: n, State: domain.Open, Title: "two"})
+		return err
+	})
+	if err != nil {
+		t.Error(err)
+	}
+	others.Wait()
+}
+
+func TestRunRepairsAndObeysWaits(t *testing.T) {
+	p := start(t)
+	deleted, broken := p.fake.Open("deleted", false), p.fake.Open("its job failed", false)
+	p.poll(true)
+	p.deliver("a", "issues", payload("issue", broken))
+	p.exec(`UPDATE jobs SET state = 'failed'`)
+	p.fake.Delete(deleted)
+	p.poller.Every, p.poller.FullEvery = 5*time.Millisecond, 50*time.Millisecond
+	ctx, stop := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { p.poller.Run(ctx) })
+	// Each full scan asks again for the deleted item, because no worker runs here.
+	p.until(`SELECT (count(*) = 2 AND max(wanted_rev) >= 2)::int FROM jobs WHERE state = 'pending'`)
+	stop()
+	running.Wait()
+
+	p.fake.Fault(func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusBadGateway) // Pit must wait 30 seconds after this.
+		return true
+	})
+	before := len(p.fake.Requests())
+	ctx, stop = context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer stop()
+	p.poller.Run(ctx)
+	if n := len(p.fake.Requests()) - before; n != 1 {
+		t.Fatalf("Pit sent %d requests during an outage, want 1", n)
+	}
+}
+
+// until waits for a query to give 1.
+func (p *pit) until(sql string) {
+	p.Helper()
+	for range 500 {
+		if p.count(sql) == 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.Fatalf("never true: %s", sql)
 }
 
 func TestFirstScanIsQuiet(t *testing.T) {

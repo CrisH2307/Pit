@@ -23,10 +23,11 @@ type Repo struct {
 func (s *Store) Repo(ctx context.Context, fullName string) (Repo, error) {
 	var r Repo
 	var polled *time.Time
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO repos (full_name) VALUES (lower($1))
-		ON CONFLICT (full_name) DO UPDATE SET full_name = excluded.full_name
-		RETURNING id, polled_at`, fullName).Scan(&r.ID, &polled)
+	_, err := s.pool.Exec(ctx, `INSERT INTO repos (full_name) VALUES (lower($1)) ON CONFLICT DO NOTHING`, fullName)
+	if err == nil {
+		err = s.pool.QueryRow(ctx, `SELECT id, polled_at FROM repos WHERE full_name = lower($1)`, fullName).
+			Scan(&r.ID, &polled)
+	}
 	if err != nil {
 		return Repo{}, fmt.Errorf("read repository %s: %w", fullName, err)
 	}
@@ -53,7 +54,7 @@ func (s *Store) SavePoll(ctx context.Context, repoID int64, p Poll) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var first bool
 		if err := tx.QueryRow(ctx,
-			`SELECT polled_at IS NULL FROM repos WHERE id = $1 FOR UPDATE`, repoID).Scan(&first); err != nil {
+			`SELECT polled_at IS NULL FROM repos WHERE id = $1 FOR NO KEY UPDATE`, repoID).Scan(&first); err != nil {
 			return err
 		}
 		if first && !p.Full {
@@ -180,7 +181,8 @@ func current(ctx context.Context, tx pgx.Tx, repoID int64, p Poll) (map[int]stor
 	return known, nil
 }
 
-// SaveItem stores what a refresh read. It adds a snapshot only if the content changed, and reports that.
+// SaveItem stores what a refresh read and reports if the content changed. A head SHA that was not known before
+// is stored too, but it is not a change.
 // It must run inside Finish, so that only the current worker can save.
 func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) (changed bool, err error) {
 	rows, err := tx.Query(ctx, fmt.Sprintf(selectCurrent, "w.id = $1"), workItemID)
@@ -200,7 +202,7 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 	if err == nil && old.item == it {
 		return false, nil
 	}
-	return true, insertSnapshot(ctx, tx, workItemID, old.seq+1, it)
+	return old.seq == 0 || !old.item.Same(it), insertSnapshot(ctx, tx, workItemID, old.seq+1, it)
 }
 
 func insertSnapshot(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, it domain.Item) error {
@@ -216,10 +218,12 @@ func insertSnapshot(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, i
 
 // workItem returns the row for an issue or pull request and creates it if needed.
 func workItem(ctx context.Context, tx pgx.Tx, repoID int64, number int) (id int64, err error) {
-	err = tx.QueryRow(ctx, `
-		INSERT INTO work_items (repo_id, number) VALUES ($1, $2)
-		ON CONFLICT (repo_id, number) DO UPDATE SET number = excluded.number
-		RETURNING id`, repoID, number).Scan(&id)
+	// An update here would lock the row and could deadlock with Finish, which locks the job first.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO work_items (repo_id, number) VALUES ($1, $2) ON CONFLICT DO NOTHING`, repoID, number); err != nil {
+		return 0, err
+	}
+	err = tx.QueryRow(ctx, `SELECT id FROM work_items WHERE repo_id = $1 AND number = $2`, repoID, number).Scan(&id)
 	return id, err
 }
 
