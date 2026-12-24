@@ -49,7 +49,7 @@ const model = `{"name": "m", "answers": ["m"], "input_price": 0, "output_price":
 func withAI(ai string) string { return `{"approvers": ["a"], "ai": ` + ai + `}` }
 
 func TestLocalAddressAndDefaultBudget(t *testing.T) {
-	for _, address := range []string{"http://localhost:3000/v1", "http://127.0.0.1:3000/v1", "http://[::1]:3000", "https://example.com"} {
+	for _, address := range []string{"http://localhost:3000/v1", "http://127.0.0.1:3000/v1", "http://[::1]:3000", "http://host.docker.internal:3000/v1", "https://example.com"} {
 		p, err := load(t, withAI(`{"address": "`+address+`", "models": [`+model+`]}`))
 		if err != nil || *p.AI.MonthlyBudget != 5 {
 			t.Errorf("%s: %+v, %v", address, p, err)
@@ -77,6 +77,7 @@ func TestRefusesWhatIsUnclear(t *testing.T) {
 		"empty model name":   {ai(ok, strings.Replace(model, `"m"`, `" "`, 1)), "name one model"},
 		"plain http":         {ai("http://example.com/v1", model), "https"},
 		"looks local":        {ai("http://localhost.example.com/v1", model), "https"},
+		"looks like Docker":  {ai("http://host.docker.internal.example.com/v1", model), "https"},
 		"no address":         {ai("", model), "address"},
 		"key in address":     {ai("https://user:word@example.com/v1", model), "address"},
 		"no model":           {ai(ok, ""), "exactly one"},
