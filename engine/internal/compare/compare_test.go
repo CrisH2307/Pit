@@ -845,7 +845,7 @@ func TestDismissIsForTheseWords(t *testing.T) {
 	// Other words are a new warning.
 	p.rewrite(two, "", "First", "Users can delete everything")
 	p.shows(two, "**Warning W2:** `#2.2`")
-	p.hides(two, "W1")
+	p.hides(two, "**W1**", "Dismissed by")
 	p.rewrite(two, "", "First", remove)
 	p.shows(two, "Dismissed by an approver: W1.")
 }
