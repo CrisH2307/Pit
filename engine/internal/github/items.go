@@ -1,0 +1,139 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/CrisH2307/Pit/engine/internal/domain"
+)
+
+type issue struct {
+	Number      int
+	State       string
+	Title, Body string
+	PullRequest *struct {
+		MergedAt *time.Time `json:"merged_at"`
+	} `json:"pull_request"`
+}
+
+func (i issue) item() domain.Item {
+	it := domain.Item{
+		Number: i.Number, IsPR: i.PullRequest != nil, State: domain.State(i.State),
+		Title: clean(i.Title), Body: clean(i.Body),
+	}
+	if it.IsPR && i.PullRequest.MergedAt != nil {
+		it.State = domain.Merged
+	}
+	return it
+}
+
+// clean removes the one character that Postgres cannot store in a text.
+func clean(s string) string { return strings.ReplaceAll(s, "\x00", "") }
+
+type pull struct {
+	Number int
+	Head   struct{ SHA string }
+}
+
+// Changed lists all issues and pull requests that changed at or after a time, or all of them if it is zero.
+// It also returns GitHub's time from before the list was read. The next call can start there.
+func (c *Client) Changed(ctx context.Context, since time.Time) ([]domain.Item, time.Time, error) {
+	// Newest first. An item that changes while the pages are read moves to the front, and the next call finds it.
+	// If an item is deleted in that moment, the next one slides onto a page that was already read, and this call
+	// misses it. The hourly full scan repairs that.
+	q := url.Values{"state": {"all"}, "sort": {"updated"}, "direction": {"desc"}, "per_page": {"100"}}
+	if !since.IsZero() {
+		q.Set("since", since.UTC().Format(time.RFC3339))
+	}
+	var start time.Time
+	items := map[int]domain.Item{} // An item can appear on two pages.
+	err := pages(ctx, c, c.path("/issues?%s", q.Encode()), func(h http.Header, page []issue) error {
+		if start.IsZero() {
+			var err error
+			if start, err = http.ParseTime(h.Get("Date")); err != nil {
+				return fmt.Errorf("GitHub sent no usable time: %w", err)
+			}
+		}
+		for _, i := range page {
+			if _, seen := items[i.Number]; !seen { // The first one is the newest.
+				items[i.Number] = i.item()
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	list := make([]domain.Item, 0, len(items))
+	for _, it := range items {
+		list = append(list, it)
+	}
+	return list, start, nil
+}
+
+// Heads returns the head SHA of every open pull request.
+func (c *Client) Heads(ctx context.Context) (map[int]string, error) {
+	heads := map[int]string{}
+	err := pages(ctx, c, c.path("/pulls?state=open&sort=created&direction=asc&per_page=100"), func(_ http.Header, page []pull) error {
+		for _, p := range page {
+			heads[p.Number] = p.Head.SHA
+		}
+		return nil
+	})
+	return heads, err
+}
+
+// Item reads the current content of one issue or pull request.
+func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
+	var i issue
+	if _, err := c.do(ctx, http.MethodGet, c.path("/issues/%d", number), nil, &i); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			// The App may have lost its access. Then nothing is known about the item.
+			if repoErr := c.CheckRepo(ctx); repoErr != nil {
+				return domain.Item{}, fmt.Errorf("check the repository: %w", repoErr)
+			}
+			return domain.Item{Number: number, State: domain.Gone}, nil
+		}
+		return domain.Item{}, err
+	}
+	it := i.item()
+	if it.IsPR {
+		var p pull
+		if _, err := c.do(ctx, http.MethodGet, c.path("/pulls/%d", number), nil, &p); err != nil {
+			return domain.Item{}, err
+		}
+		it.HeadSHA = p.Head.SHA
+	}
+	return it, nil
+}
+
+var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
+
+// pages reads a list to its end.
+func pages[T any](ctx context.Context, c *Client, path string, use func(http.Header, []T) error) error {
+	for path != "" {
+		var page []T
+		h, err := c.do(ctx, http.MethodGet, path, nil, &page)
+		if err != nil {
+			return err
+		}
+		if err := use(h, page); err != nil {
+			return err
+		}
+		path = ""
+		if m := nextLink.FindStringSubmatch(h.Get("Link")); m != nil {
+			next, ok := strings.CutPrefix(m[1], c.base)
+			if !ok {
+				return fmt.Errorf("GitHub sent a next page on another server: %s", m[1])
+			}
+			path = next
+		}
+	}
+	return nil
+}

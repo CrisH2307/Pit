@@ -23,10 +23,22 @@ export DATABASE_URL="postgres://pit:$PIT_DB_PASSWORD@127.0.0.1:5432/pit?sslmode=
 export PIT_TEST_DATABASE_URL="$DATABASE_URL"
 go build -o bin/ ./...
 go test -race ./...
-./bin/engine
 ```
 
 Each test uses its own temporary schema, so tests do not change the data of the engine. Without `PIT_TEST_DATABASE_URL`, the database tests are skipped.
+
+To run the engine, create a GitHub App with read access to issues and pull requests, install it on one repository, and set:
+
+```
+export PIT_APP_ID=<number of the App>
+export PIT_PRIVATE_KEY_FILE=<path of its private key, outside this folder>
+export PIT_REPO=<owner/name>
+./bin/engine
+```
+
+The engine copies the issues and pull requests into its database and looks for changes every minute. It does not write to GitHub yet.
+
+Webhooks are optional. Set `PIT_WEBHOOK_SECRET` to turn them on. Pit then listens at `/webhook` on `127.0.0.1:8080`, or on the address in `PIT_WEBHOOK_ADDR`.
 
 Stop the engine with Ctrl+C. Set `PIT_LOG_LEVEL` to `debug`, `info`, `warn` or `error` to change how much it logs.
 

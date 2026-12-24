@@ -37,7 +37,7 @@ func (s *Store) request(t *testing.T, item int64, kind Kind) {
 
 func (s *Store) claim(t *testing.T) *Job {
 	t.Helper()
-	j, err := s.Claim(t.Context())
+	j, err := s.Claim(t.Context(), Refresh, Comment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestEachJobGoesToOneWorker(t *testing.T) {
 	for range 16 {
 		workers.Go(func() {
 			for {
-				j, err := s.Claim(t.Context())
+				j, err := s.Claim(t.Context(), Refresh)
 				if err != nil {
 					t.Error(err)
 				}
@@ -402,8 +402,16 @@ func TestClaimSkipsALockedJob(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if j, err := s.Claim(ctx); err != nil || j == nil || j.WorkItemID != second {
+	if j, err := s.Claim(ctx, Refresh); err != nil || j == nil || j.WorkItemID != second {
 		t.Fatalf("Claim() = %+v, %v, want the second item without a wait", j, err)
+	}
+}
+
+func TestClaimOnlyTakesTheGivenKinds(t *testing.T) {
+	s := open(t)
+	s.request(t, s.item(t, 1), Comment)
+	if j, err := s.Claim(t.Context(), Refresh); j != nil || err != nil {
+		t.Fatalf("Claim() = %v, %v, want no job", j, err)
 	}
 }
 
@@ -432,7 +440,7 @@ func TestManyWorkers(t *testing.T) {
 	for range workers {
 		working.Go(func() {
 			for {
-				j, err := s.Claim(ctx)
+				j, err := s.Claim(ctx, Refresh, Comment)
 				if err != nil {
 					t.Error(err)
 					return

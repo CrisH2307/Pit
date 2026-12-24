@@ -75,13 +75,14 @@ These rules must never be broken.
 
 ### 3.1 Receiving events
 
-**Polling is the main input.** The engine compares GitHub with the database at startup and every 60 seconds, and requests a refresh job for each difference. This repairs lost events and works on a computer with no public address.
+**Polling is the main input.** The engine compares GitHub with the database at startup and every 60 seconds, and requests a refresh job for each difference. It reads all items at startup and once per hour, and only the changed ones in between. The first scan of a repository only records what is there, so old issues do not get a wave of comments. This repairs lost events and works on a computer with no public address.
 
 **Webhooks are optional** and only make Pit react faster. When they are on:
 
 1. Verify the webhook signature.
 2. In one transaction, save the delivery (unique on `X-GitHub-Delivery`) and request a refresh job.
 3. Return 202 within 1 second. GitHub marks a delivery failed after 10 seconds and does not retry it.
+
 In both cases the job fetches current state from GitHub. A payload is only a hint, so duplicates and wrong order do no harm.
 
 If an event arrives while a refresh is running, the refresh must run again. Use `wanted_rev` and `done_rev` counters per object and job type.
@@ -299,10 +300,10 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 
 | Table | Key contents |
 |---|---|
-| `deliveries` | delivery ID (unique), event, payload, time |
-| `repos` | target branch, its SHA, mode, queue status, policy version |
+| `deliveries` | delivery ID (unique), event, item number, time. The payload is not kept, because it is only a hint |
+| `repos` | name, time of the last poll. Later: target branch, its SHA, mode, queue status, policy version |
 | `work_items` | PR or issue number |
-| `snapshots` | item, number, head SHA, base SHA, body hash |
+| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, head SHA, time. Later: base SHA |
 | `requirements`, `clauses` | issue, revision hash, text, entities, approver, status, superseded clause |
 | `checks` | clause, version, steps, assertions, source |
 | `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
