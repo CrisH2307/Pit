@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// The file issue.html is GitHub's own answer for issue.md, from its address /markdown.
-func githubHTML(t *testing.T) string {
-	b, err := os.ReadFile("testdata/issue.html")
+// The HTML files are GitHub's own answers for the Markdown files next to them, from its address /markdown.
+func githubHTML(t *testing.T, name string) string {
+	b, err := os.ReadFile("testdata/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestOwnClausesFromGitHub(t *testing.T) {
 		"code: ttl=5 <b>",
 		"[image: alt text]",
 	}
-	if got := OwnClauses(githubHTML(t)); !slices.Equal(got, want) {
+	if got, _ := OwnClauses(githubHTML(t, "issue.html")); !slices.Equal(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 }
@@ -63,8 +63,8 @@ More
 ---
 a | b |
 1 | 2 |
-text1 $x^2$ <!-- shown --> 😄`
-	if got := IssueText("Title", githubHTML(t)); got != want {
+text^([1]) $x^2$ <!-- shown --> 😄`
+	if got := IssueText("Title", githubHTML(t, "issue.html")); got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 }
@@ -94,10 +94,67 @@ func TestOwnClauses(t *testing.T) {
 		"hidden parts":    {"<h2>Requirements</h2><ul><li>on\u200be<svg><title>no</title></svg><span hidden=\"\">no <b>no</b></span><!-- no --> more</li></ul>", []string{"one more"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := OwnClauses(tc.html); !slices.Equal(got, tc.want) {
+			if got, _ := OwnClauses(tc.html); !slices.Equal(got, tc.want) {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFootnotesPicturesAndDiagramsFromGitHub(t *testing.T) {
+	html := githubHTML(t, "more.html")
+	want := []string{"at most 10^(6) rows, x_(1), 5 per user^([1])", "[image: a < b] and link", "Ctrl [image: :octocat:] <p>"}
+	if got, more := OwnClauses(html); !slices.Equal(got, want) || !more {
+		t.Fatalf("got %q, %v", got, more)
+	}
+	again := strings.ReplaceAll(html, "64291f16d32bb8a545d11fa2c161ae53", "0") // GitHub makes these numbers new each time.
+	again = strings.ReplaceAll(again, "ca40eab5-98a5-45cc-bebf-74203d02581b", "1")
+	if TextHash("T", html) != TextHash("T", again) {
+		t.Fatal("the same text has two hashes")
+	}
+	const private = `<p><a href="https://private-user-images.githubusercontent.com/1.png?jwt=KEY"><img src="https://private-user-images.githubusercontent.com/1.png?jwt=KEY"></a></p>`
+	if TextHash("T", private) != TextHash("T", strings.ReplaceAll(private, "KEY", "new")) {
+		t.Fatal("a new key for a private picture is a new text")
+	}
+	const query = `<p><a href="https://example.com/?a=1">x</a></p>`
+	if TextHash("T", query) == TextHash("T", strings.Replace(query, "a=1", "a=2", 1)) {
+		t.Fatal("another address is the same text")
+	}
+}
+
+func TestMoreTextBelowTheHeading(t *testing.T) {
+	for html, want := range map[string]bool{
+		"<p>a</p><h2>Requirements</h2><ul><li>one</li></ul><h2>Notes</h2><p>b</p>":               false,
+		"<h2>Requirements</h2><p>Never do this:</p><ul><li>one</li></ul>":                        true,
+		"<h2>Requirements</h2><ul><li>one</li></ul><p>and</p>":                                   true,
+		"<h2>Requirements</h2><h3>Part</h3><ul><li>one</li></ul>":                                false,
+		"<h2>Requirements</h2><ul><li>one</li></ul><h3>Part</h3><p>and</p><ul><li>two</li></ul>": true,
+	} {
+		if _, got := OwnClauses(html); got != want {
+			t.Errorf("%s: got %v", html, got)
+		}
+	}
+}
+
+func TestTextHash(t *testing.T) {
+	base := `<ul><li>one</li></ul><p>- two <img src="a.png?token=1"> <a href="x">y</a></p>`
+	same := `<ul><li><input type="checkbox" checked=""> one</li></ul><p>-  two <img src="a.png?token=2"> <a href="x">y</a></p>`
+	if TextHash("T", base) != TextHash("T", same) {
+		t.Error("the same text has two hashes")
+	}
+	for name, other := range map[string]string{
+		"list":    `<ul><li>one</li><li>two <img src="a.png"> <a href="x">y</a></li></ul>`,
+		"picture": strings.Replace(base, "a.png", "b.png", 1),
+		"link":    strings.Replace(base, `href="x"`, `href="z"`, 1),
+		"word":    strings.Replace(base, "one", "on", 1),
+		"broken":  base + "<p",
+	} {
+		if TextHash("T", base) == TextHash("T", other) {
+			t.Errorf("%s: the same hash", name)
+		}
+	}
+	if TextHash("T", "<p") == TextHash("T", "<p>a") || TextHash("T", base) == TextHash("U", base) {
+		t.Error("different texts have the same hash")
 	}
 }
 

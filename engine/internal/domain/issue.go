@@ -3,6 +3,7 @@ package domain
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 )
 
@@ -16,8 +17,7 @@ const (
 // Fields are the parts of a complete requirement.
 var Fields = []string{"actor", "trigger", "outcome", "limits", "example"}
 
-// IssueText is the part of an issue that a requirement comes from: everything that a reader sees. A ticked box does
-// not change it. The address behind a link is not part of it.
+// IssueText is everything that a reader sees in an issue. A ticked box does not change it.
 func IssueText(title, html string) string {
 	var b strings.Builder
 	b.WriteString(OneLine(title) + "\n")
@@ -51,6 +51,21 @@ func IssueText(title, html string) string {
 	return strings.TrimSpace(b.String())
 }
 
+// TextHash names one exact text of an issue. It is different if anything is different that a reader sees or can click
+// on, but not for a ticked box.
+func TextHash(title, html string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%q\n", OneLine(title))
+	found, err := lines(html)
+	for _, l := range found {
+		fmt.Fprintf(&b, "%q %q %d %d %d %t %t %t\n", l.text, l.refs, l.level, l.item, l.depth, l.first, l.code, l.quote)
+	}
+	if err != nil {
+		fmt.Fprintf(&b, "%q\n", html)
+	}
+	return Hash(b.String())
+}
+
 // Hash is a short name for a text.
 func Hash(text string) string {
 	sum := sha256.Sum256([]byte(text))
@@ -58,8 +73,9 @@ func Hash(text string) string {
 }
 
 // OwnClauses returns the list below a heading "Requirements". With it, people write the clauses themselves. The list
-// ends at the next text that is not part of it. A smaller heading can start another part of the list.
-func OwnClauses(html string) (clauses []string) {
+// ends at the next text that is not part of it. A smaller heading can start another part of the list. More reports if
+// there is other text below the heading.
+func OwnClauses(html string) (clauses []string, more bool) {
 	level := 0     // of the heading "Requirements". 0: outside
 	last := 0      // the list item of the newest clause
 	ended := false // The list of this heading is complete.
@@ -73,8 +89,9 @@ func OwnClauses(html string) (clauses []string) {
 				level = 0
 			}
 			last, ended = 0, false
-		case level == 0 || ended:
-		case l.item == 0:
+		case level == 0:
+		case l.item == 0 || ended:
+			more = true
 			ended = last != 0
 		case l.item != last:
 			clauses = append(clauses, l.text)
@@ -88,5 +105,5 @@ func OwnClauses(html string) (clauses []string) {
 			clauses[len(clauses)-1] += mark + l.text
 		}
 	}
-	return clauses
+	return clauses, more
 }

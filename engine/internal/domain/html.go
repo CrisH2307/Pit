@@ -18,10 +18,11 @@ type line struct {
 	first bool // the first line of its list item
 	code  bool // in a code block
 	quote bool
+	refs  string // addresses of pictures and links. A reader does not see them, but they are part of the text.
 }
 
-// ReadHTML checks that Pit understands a text that GitHub sent. The other functions of this file leave out what
-// they do not understand, so a text must pass this check before it is stored.
+// ReadHTML checks that Pit understands a text that GitHub sent. The other functions leave out what comes after an
+// error, so a text with an error must not become clauses.
 func ReadHTML(html string) error {
 	_, err := lines(html)
 	return err
@@ -38,12 +39,13 @@ func lines(html string) (found []line, err error) {
 	}, html)
 	// The decoder closes a last <hr> or <img> only when something follows.
 	d := xml.NewDecoder(strings.NewReader(html + "<p></p>"))
-	d.Strict, d.AutoClose, d.Entity = false, xml.HTMLAutoClose, xml.HTMLEntity
+	d.Strict, d.AutoClose, d.Entity = false, noEnd, xml.HTMLEntity
 	var (
-		text                        strings.Builder
+		text, refs                  strings.Builder
 		level, items, lists, quotes int
 		pre, hidden                 int
-		first                       bool
+		notes                       int // depth inside the footnotes at the end
+		first, noteLink             bool
 		item                        []int // the numbers of the open list items
 	)
 	end := func() {
@@ -57,7 +59,8 @@ func lines(html string) (found []line, err error) {
 		if s == "" {
 			return
 		}
-		l := line{text: s, level: level, depth: lists, first: first, code: pre > 0, quote: quotes > 0}
+		l := line{text: s, level: level, depth: lists, first: first, code: pre > 0, quote: quotes > 0, refs: refs.String()}
+		refs.Reset()
 		if len(item) > 0 {
 			l.item = item[0]
 		}
@@ -76,7 +79,8 @@ func lines(html string) (found []line, err error) {
 		switch t := token.(type) {
 		case xml.StartElement:
 			name := t.Name.Local
-			if hidden > 0 || name == "script" || name == "style" || name == "svg" || attribute(t, "hidden") != nil {
+			if hidden > 0 || name == "script" || name == "style" || name == "svg" ||
+				attribute(t, "hidden") != nil || attribute(t, "data-footnote-backref") != nil {
 				hidden++
 				continue
 			}
@@ -90,8 +94,8 @@ func lines(html string) (found []line, err error) {
 				lists++
 			case "li":
 				items++
-				if len(item) == 0 && quotes > 0 {
-					item = append(item, 0) // A quoted list is a quote.
+				if len(item) == 0 && (quotes > 0 || notes > 0) {
+					item = append(item, 0) // A quoted list is a quote, and footnotes are no list of the author.
 				} else {
 					item = append(item, items)
 				}
@@ -109,6 +113,20 @@ func lines(html string) (found []line, err error) {
 					text.WriteString(": " + *alt)
 				}
 				text.WriteString("]")
+				refs.WriteString(address(t, "data-canonical-src", "src") + " ")
+			case "a":
+				if noteLink = attribute(t, "data-footnote-ref") != nil; noteLink {
+					text.WriteString("[")
+				}
+				refs.WriteString(address(t, "href") + " ")
+			case "sup":
+				text.WriteString("^(")
+			case "sub":
+				text.WriteString("_(")
+			case "section":
+				if notes > 0 || attribute(t, "data-footnotes") != nil {
+					notes++
+				}
 			default:
 				if pre == 0 {
 					text.WriteString(marks[name])
@@ -137,6 +155,15 @@ func lines(html string) (found []line, err error) {
 				pre--
 			case "td", "th":
 				text.WriteString(" | ")
+			case "a":
+				if noteLink {
+					text.WriteString("]")
+				}
+				noteLink = false
+			case "sup", "sub":
+				text.WriteString(")")
+			case "section":
+				notes = max(notes-1, 0)
 			default:
 				if pre == 0 {
 					text.WriteString(marks[name])
@@ -158,6 +185,26 @@ func lines(html string) (found []line, err error) {
 			}
 		}
 	}
+}
+
+// noEnd are the elements without an end tag. The list of the decoder has only the older ones.
+var noEnd = slices.Concat(xml.HTMLAutoClose, []string{"wbr", "source", "track", "embed"})
+
+// address returns the first address that is there. Links inside the page do not count. The part after ? does not count
+// for a picture and for a file in a private repository, because GitHub puts a new key there each time.
+func address(t xml.StartElement, names ...string) string {
+	for _, name := range names {
+		a := attribute(t, name)
+		if a == nil || strings.HasPrefix(*a, "#") {
+			continue
+		}
+		short, _, _ := strings.Cut(*a, "?")
+		if name == "src" || strings.HasPrefix(short, "https://private-user-images.githubusercontent.com/") {
+			return short
+		}
+		return *a
+	}
+	return ""
 }
 
 // blocks start a new line.
