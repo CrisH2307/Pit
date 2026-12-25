@@ -129,7 +129,7 @@ An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remai
 3. A maintainer approves with `/pit approve <code>`. The code is random and stored with the exact text, so nobody can approve a text that changed after it was read. A hash would allow a trick: the author prepares two texts with the same short hash. Before Pit saves the approval, it reads the issue again.
 4. Editing the issue creates a new unapproved revision and pauses linked PRs. After its clauses were active, an edit changes nothing, so `#12.2` always means the same words.
 5. A PR links with a line `Requirement: #12`. A line in code or in a quote does not count. The links of a merged PR are fixed when Pit first sees the merge. Without an approved requirement it cannot enter the queue.
-6. After landing, clauses stay active until an approver retires them. In warnings-only mode the approved revision becomes active when Pit sees that a person merged the linked PR, and the clauses it supersedes retire in the same transaction. The time of the approve command and the time of the merge decide which one was first, not the order in which Pit sees them. Before that, Pit reads the issue again, so an edit just before the merge counts. A draft that nobody approved never becomes active. Clauses of an issue labelled `baseline` describe what already exists, so they become active when an approver uses `/pit approve <code> baseline`. The label alone does nothing, because people who are not approvers may be able to add it.
+6. After landing, clauses stay active until an approver retires them. In warnings-only mode the approved revision becomes active when Pit sees that a person merged the linked PR, and the clauses it supersedes retire in the same transaction. The time of the approve command and the time of the merge decide which one was first, not the order in which Pit sees them. Before that, Pit reads the issue again, so an edit just before the merge counts. A draft that nobody approved never becomes active. Clauses of an issue labelled `baseline` describe what already exists, so they become active when an approver uses `/pit approve <code> baseline`. The label alone does nothing, because people who are not approvers may be able to add it. To find the first rules, an approver writes `/pit baseline` on an open issue. The AI then proposes up to 20 rules from the README and the newest closed issues that approvers opened. Each rule needs a word-for-word quote of its source, otherwise Pit drops it. A proposal never counts: a person copies the rules into the issue, and an approver accepts that text. Issues of other people are left out, because a stranger could slip in a rule.
 7. To change an active clause, a new issue has a line `Supersedes: #12.2`. The draft shows the old words, and only one approved issue at a time can replace a clause. The old clause stays active until the new one lands, and both changes happen in one transaction. Retiring first would leave `main` unprotected, and retiring later would block the new PR.
 
 Each clause has zero or more **checks**: HTTP steps and assertions written as data and stored outside the repository being tested. Clauses without a check are shown as "not checked".
@@ -151,7 +151,7 @@ OPEN --> RESOLVED    one of the two clauses is retired, replaced or gone
 
 A warning belongs to the exact words of two clauses, so its number always means the same two sentences. The AI can answer differently each time, so a warning never closes because the AI does not repeat it. After an edit, the comment still names it until the AI finds the clash in the new words, which gives a new number, or until an approver accepts the new text. A dismissed warning stays dismissed while both clauses have the same words. The reason and the approver are stored. While an issue is closed and its clauses are not active, its warnings do not count.
 
-An issue gets at most 20 comparison calls per day, and at most 3 if its author is not an approver and nobody has approved its current text. Otherwise a stranger could use up the budget.
+An issue gets at most 20 calls for comparisons and proposals per day, and at most 3 if its author is not an approver and nobody has approved its current text. Otherwise a stranger could use up the budget.
 
 | Stage | Effect of an open warning |
 |---|---|
@@ -166,7 +166,7 @@ Why block at queue entry and not only at landing: a blocked PR would otherwise w
 
 A pair linked by `Supersedes` does not open a warning.
 
-**Limits.** The bot sees an issue only after it is posted. A detector like this misses real conflicts, so the queue checks in section 6.2 stay as the second net. A new repository has no active clauses, so a maintainer seeds a baseline with issues labelled `baseline` (section 4, item 6).
+**Limits.** The bot sees an issue only after it is posted. A detector like this misses real conflicts, so the queue checks in section 6.2 stay as the second net. A new repository has no active clauses, so a maintainer seeds a baseline, with the help of `/pit baseline` (section 4, item 6).
 
 ### 4.2 The required suite and `pit.yml`
 
@@ -314,6 +314,7 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `jobs` | one row per item and kind: state, `wanted_rev`, `done_rev`, lease, fencing token, attempts. Later: input hash, estimate |
 | `runs`, `check_results` | SHA, tree, image, suite version, result, log location, seconds |
 | `analyses` | one row per AI call: item, model and its settings, prompt version, input hash, state, reserved and real cost, model that answered, output or reason. It is also the cache and the budget |
+| `proposals` | issue, texts that Pit read, proposed rules with sources and quotes, or the reason why there are none, time |
 | `scores`, `pair_findings` | input hash, output, reasons |
 | `warnings` | both clause revisions, quotes, state, resolved by, reason |
 | `notifications` | event ID, channel, state, attempts, sent time |
@@ -345,7 +346,7 @@ Next: a maintainer decides whether invoices survive deletion
 
 Also publish a check run on the head SHA.
 
-Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`. Only approvers may use them, and the policy file lists the approvers. Check this when the command runs, not when it arrives. Store the comment ID, so one comment never acts twice. A program that uses an approver's own GitHub account cannot be told apart from that person. `ack` and `dismiss` need a reason and expire when inputs change. A comment that was already edited when Pit first reads it does not run, because other people can edit it too. GitHub gives times in whole seconds, so Pit cannot see an edit in the same second. An approver is told to write a new one. Pit does not answer people who are not approvers.
+Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`, `baseline`. Only approvers may use them, and the policy file lists the approvers. Check this when the command runs, not when it arrives. Store the comment ID, so one comment never acts twice. A program that uses an approver's own GitHub account cannot be told apart from that person. `ack` and `dismiss` need a reason and expire when inputs change. A comment that was already edited when Pit first reads it does not run, because other people can edit it too. GitHub gives times in whole seconds, so Pit cannot see an edit in the same second. An approver is told to write a new one. Pit does not answer people who are not approvers.
 
 ### 8.1 Slack notifications
 
@@ -512,6 +513,7 @@ Each one is an automated test.
 - **AC35.** While `main` is broken, one repair PR chosen by an approver can land if its full suite passes. Nothing else can.
 - **AC36.** The build and the running app cannot reach the internet, and install scripts from packages do not run. A PR that changes only a script in `package.json` cannot run it during the install step.
 - **AC37.** A PR that gets new commits after the land intent lands only its tested head, is marked `partly_landed` if it stays open, and needs a new `/pit queue`.
+- **AC38.** `/pit baseline` reads only the README and closed issues that approvers opened, shows no rule without a word-for-word quote, and never makes a clause count.
 
 ## 13. Demo and evaluation
 
