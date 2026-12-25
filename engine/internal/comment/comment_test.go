@@ -56,7 +56,7 @@ func start(t *testing.T, fake *githubtest.Server) *pit {
 		poller: &intake.Poller{GitHub: gh, Store: db, Repo: githubtest.Repo, Log: log},
 		runner: &jobs.Runner{Store: db, Log: log, Handlers: map[store.Kind]jobs.Handler{
 			store.Refresh: intake.Refresh(gh, db),
-			store.Comment: comment.Write(gh, db),
+			store.Comment: comment.Write(gh, db, nil),
 			store.Check:   comment.Check,
 		}},
 		drafts: &jobs.Runner{Store: db, Log: log, Handlers: map[store.Kind]jobs.Handler{
@@ -422,7 +422,7 @@ func second(t *testing.T, p *pit) *jobs.Runner {
 	gh.WriteGap = 0
 	r := *p.runner
 	r.Handlers = map[store.Kind]jobs.Handler{
-		store.Refresh: intake.Refresh(gh, r.Store), store.Comment: comment.Write(gh, r.Store), store.Check: comment.Check,
+		store.Refresh: intake.Refresh(gh, r.Store), store.Comment: comment.Write(gh, r.Store, nil), store.Check: comment.Check,
 	}
 	return &r
 }

@@ -17,8 +17,18 @@ import (
 
 // Policy holds the rules. It does not change while Pit runs.
 type Policy struct {
-	Approvers []string `json:"approvers"`   // GitHub names
-	AI        *AI      `json:"ai,omitzero"` // Nil: Pit sends nothing to an AI.
+	Approvers []string `json:"approvers"`      // GitHub names
+	AI        *AI      `json:"ai,omitzero"`    // Nil: Pit sends nothing to an AI.
+	Queue     *Queue   `json:"queue,omitzero"` // Nil: Pit merges nothing.
+}
+
+// Queue says what must pass before Pit merges a pull request.
+type Queue struct {
+	Workflows      []string `json:"workflows"`       // file names in .github/workflows
+	TimeoutMinutes *int     `json:"timeout_minutes"` // how long a test may take, 1 to 1440, or 60 if it is left out
+	// A change of one of these files needs a reason of an approver. "go.mod" is a name in any folder, "db/schema.sql" is
+	// one file, and "db/" is everything in a folder. The folder .github is always protected.
+	ProtectedFiles []string `json:"protected_files"`
 }
 
 // AI says which provider Pit may use and how much it may spend. All money is in US dollars.
@@ -86,11 +96,43 @@ func (p *Policy) check() error {
 			return fmt.Errorf("approvers: replace %q with your own GitHub name", a)
 		}
 	}
-	if p.AI == nil {
-		return nil
+	if p.AI != nil {
+		if err := p.AI.check(); err != nil {
+			return fmt.Errorf("ai: %w", err)
+		}
 	}
-	if err := p.AI.check(); err != nil {
-		return fmt.Errorf("ai: %w", err)
+	if p.Queue != nil {
+		if err := p.Queue.check(); err != nil {
+			return fmt.Errorf("queue: %w", err)
+		}
+	}
+	return nil
+}
+
+const defaultTimeout = 60 // minutes
+
+var workflowName = regexp.MustCompile(`^[^/\\]+\.ya?ml$`)
+
+func (q *Queue) check() error {
+	if len(q.Workflows) == 0 {
+		return errors.New("workflows: name at least one file, for example ci.yml")
+	}
+	for _, w := range q.Workflows {
+		if !workflowName.MatchString(w) {
+			return fmt.Errorf("workflows: %q is not the name of a file in .github/workflows, like ci.yml", w)
+		}
+	}
+	if q.TimeoutMinutes == nil {
+		minutes := defaultTimeout
+		q.TimeoutMinutes = &minutes
+	}
+	if *q.TimeoutMinutes < 1 || *q.TimeoutMinutes > 24*60 {
+		return errors.New("timeout_minutes must be from 1 to 1440")
+	}
+	for _, f := range q.ProtectedFiles {
+		if f == "" || f[0] == '/' || strings.ContainsAny(f, "*?\\") {
+			return fmt.Errorf("protected_files: %q must be a file name, a path like db/schema.sql or a folder like db/", f)
+		}
 	}
 	return nil
 }

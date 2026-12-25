@@ -32,7 +32,7 @@ type Call struct {
 type Func func(ctx context.Context, tx pgx.Tx, c Call) (answer string, err error)
 
 // later holds the commands of the specification that have no code yet.
-var later = []string{"queue", "hold", "resume", "ack", "confirm"}
+var later = []string{"resume", "confirm"}
 
 // Run runs the waiting commands of an item, oldest first. The effects and the answers are saved together with
 // the job, so a command acts exactly once.

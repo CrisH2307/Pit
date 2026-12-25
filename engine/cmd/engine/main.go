@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -26,6 +27,7 @@ import (
 	"github.com/CrisH2307/Pit/engine/internal/jobs"
 	"github.com/CrisH2307/Pit/engine/internal/policy"
 	"github.com/CrisH2307/Pit/engine/internal/propose"
+	"github.com/CrisH2307/Pit/engine/internal/queue"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
 
@@ -89,6 +91,11 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	} else if err != nil {
 		return fmt.Errorf("ask for new comparisons: %w", err)
 	}
+	if err := db.ShowPulls(ctx); ctx.Err() != nil {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("ask for new comments: %w", err)
+	}
 	var model draft.AI // stays nil without an AI
 	if rules.AI != nil {
 		model = ai.New(*rules.AI, aiKey, gh.IsPrivate, db, log)
@@ -104,14 +111,17 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 		Every: intake.PollEvery, FullEvery: intake.FullEvery,
 	}
 	parts.Go(func() { poller.Run(ctx) })
+	commands := queue.Commands(rules.Queue)
+	maps.Copy(commands, approval.Commands)
 	runner := &jobs.Runner{
 		Store: db, Log: log, Idle: time.Second,
 		Handlers: map[store.Kind]jobs.Handler{
 			store.Refresh: intake.Refresh(gh, db),
-			store.Comment: comment.Write(gh, db),
+			store.Comment: comment.Write(gh, db, rules.Queue),
 			store.Check:   comment.Check,
 
-			store.RunCommands: command.Run(gh, db, rules.IsApprover, approval.Commands),
+			store.RunCommands: command.Run(gh, db, rules.IsApprover, commands),
+			store.ReadFiles:   queue.ReadFiles(gh, db),
 		},
 	}
 	parts.Go(func() { runner.Run(ctx) })

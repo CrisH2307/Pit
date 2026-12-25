@@ -48,11 +48,21 @@ func clean(s string) string { return strings.ReplaceAll(s, "\x00", "") }
 
 type pull struct {
 	Number int
-	Head   struct{ SHA string }
-	Base   struct{ Ref string }
+	Draft  bool
+	Head   struct {
+		SHA  string
+		Repo *struct{ ID int64 } // Nil: it was deleted.
+	}
+	Base struct {
+		Ref  string
+		Repo struct{ ID int64 }
+	}
+	ChangedFiles int `json:"changed_files"`
 }
 
-func (p pull) head() domain.Head { return domain.Head{HeadSHA: p.Head.SHA, BaseBranch: p.Base.Ref} }
+func (p pull) head() domain.Head {
+	return domain.Head{HeadSHA: p.Head.SHA, BaseBranch: p.Base.Ref, Draft: p.Draft}
+}
 
 // Changed lists all issues and pull requests that changed at or after a time, or all of them if it is zero.
 // It also returns GitHub's time from before the list was read. The next call can start there.
@@ -125,6 +135,47 @@ func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
 		it.Head = p.head()
 	}
 	return it, nil
+}
+
+// Files says what a pull request changes.
+type Files struct {
+	Names    []string // also the old names of moved files
+	Complete bool     // Otherwise GitHub did not list all of them.
+	Fork     bool     // The commits are in another repository.
+}
+
+// Files reads what a pull request changes at one commit. If GitHub has another commit or base branch now, the error is
+// a Wait, because Pit first has to notice that.
+func (c *Client) Files(ctx context.Context, number int, at domain.Head) (Files, error) {
+	type file struct {
+		Filename string
+		Previous string `json:"previous_filename"`
+	}
+	var f Files
+	count := 0
+	err := pages(ctx, c, c.path("/pulls/%d/files?per_page=100", number), func(_ http.Header, page []file) error {
+		for _, one := range page {
+			count++
+			f.Names = append(f.Names, clean(one.Filename))
+			if one.Previous != "" {
+				f.Names = append(f.Names, clean(one.Previous))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Files{}, err
+	}
+	var p pull // Read it last. If it is unchanged now, the list belongs to it.
+	if _, err := c.do(ctx, http.MethodGet, c.path("/pulls/%d", number), nil, &p); err != nil {
+		return Files{}, err
+	}
+	if p.head() != at {
+		return Files{}, &Wait{For: 30 * time.Second, Reason: "the pull request changed"}
+	}
+	f.Complete = count == p.ChangedFiles
+	f.Fork = p.Head.Repo == nil || p.Head.Repo.ID != p.Base.Repo.ID
+	return f, nil
 }
 
 // page is a text that GitHub sends as HTML and not as JSON.

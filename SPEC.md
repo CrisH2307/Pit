@@ -128,7 +128,7 @@ An issue becomes numbered clauses, each testable. Example: `#12.2 Invoices remai
 2. The bot asks specific questions, such as "Should invoices survive account deletion?"
 3. A maintainer approves with `/pit approve <code>`. The code is random and stored with the exact text, so nobody can approve a text that changed after it was read. A hash would allow a trick: the author prepares two texts with the same short hash. Before Pit saves the approval, it reads the issue again.
 4. Editing the issue creates a new unapproved revision and pauses linked PRs. After its clauses were active, an edit changes nothing, so `#12.2` always means the same words.
-5. A PR links with a line `Requirement: #12`. A line in code or in a quote does not count. The links of a merged PR are fixed when Pit first sees the merge. Without an approved requirement it cannot enter the queue.
+5. A PR links with a line `Requirement: #12`. A line in code or in a quote does not count. The links of a merged PR are fixed when Pit first sees the merge. A PR cannot enter the queue if a requirement that it names is not approved, is retired, or belongs to a closed issue, because Pit does not compare closed issues. Without any requirement, it needs `/pit ack`.
 6. After landing, clauses stay active until an approver retires them. In warnings-only mode the approved revision becomes active when Pit sees that a person merged the linked PR, and the clauses it supersedes retire in the same transaction. The time of the approve command and the time of the merge decide which one was first, not the order in which Pit sees them. Before that, Pit reads the issue again, so an edit just before the merge counts. A draft that nobody approved never becomes active. Clauses of an issue labelled `baseline` describe what already exists, so they become active when an approver uses `/pit approve <code> baseline`. The label alone does nothing, because people who are not approvers may be able to add it. To find the first rules, an approver writes `/pit baseline` on an open issue. The AI then proposes up to 20 rules from the README and the newest closed issues that approvers opened. Each rule needs a word-for-word quote of its source, otherwise Pit drops it. A proposal never counts: a person copies the rules into the issue, and an approver accepts that text. Issues of other people are left out, because a stranger could slip in a rule.
 7. To change an active clause, a new issue has a line `Supersedes: #12.2`. The draft shows the old words, and only one approved issue at a time can replace a clause. The old clause stays active until the new one lands, and both changes happen in one transaction. Retiring first would leave `main` unprotected, and retiring later would block the new PR.
 
@@ -142,7 +142,7 @@ When an issue is created, edited, approved or opened again, or when its clauses 
 2. For each clash, the analyzer must name both clauses, quote both word for word, and give one reason. Pit drops a clash that is not true to the clauses, keeps the others, and says in the comment that the answer was not complete. One call gives at most 10 clashes.
 3. Save a `warning` and show it in the issue comment. Nothing is blocked yet. Once the new clause is approved, the other issue shows the warning too.
 4. Every PR linked to one of the two issues shows the open warning once both clauses are approved or active. Before that, a draft of a stranger could fill other PRs with warnings.
-5. `/pit queue` is refused while a warning is open, or while the comparison for the current revision is missing or `not_run`. An approver can acknowledge a `not_run`. The landing transaction checks again (section 3.3).
+5. A PR cannot enter the queue while a warning is open or while a comparison for the current revision is still running. If a comparison failed, an approver can accept that with `/pit ack`. The landing transaction checks again (section 3.3).
 
 ```
 OPEN --> RESOLVED    one of the two clauses is retired, replaced or gone
@@ -307,7 +307,7 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `deliveries` | delivery ID (unique), event, item number, time. The payload is not kept, because it is only a hint |
 | `repos` | name, times of the first and the last poll, target branch. Later: its SHA, mode, queue status, policy version |
 | `work_items` | PR or issue number |
-| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, HTML of the body, author, head SHA, base branch, time. Later: base SHA |
+| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, HTML of the body, author, head SHA, base branch, if it is a draft PR, time. Later: base SHA |
 | `requirements`, `clauses` | issue, revision, hash of the text, clauses, questions, fields that are present, or the reason why there is no draft, code, approver, times of approval and activation, time and reason of the retirement. Later: entities |
 | `replacements`, `links` | the clauses that a requirement supersedes. The issues that a PR names, and when it was merged into the target branch |
 | `checks` | clause, version, steps, assertions, source |
@@ -316,6 +316,8 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `analyses` | one row per AI call: item, model and its settings, prompt version, input hash, state, reserved and real cost, model that answered, output or reason. It is also the cache and the budget |
 | `proposals` | issue, texts that Pit read, proposed rules with sources and quotes, or the reason why there are none, time |
 | `scores`, `pair_findings` | input hash, output, reasons |
+| `pulls` | commit, base branch, names of the changed files, if the list is complete, if it comes from a fork |
+| `queue_codes`, `queue_entries` | code and the facts that it stands for. Who queued a PR and why, when it left, and the result |
 | `warnings` | both clause revisions, quotes, state, resolved by, reason |
 | `notifications` | event ID, channel, state, attempts, sent time |
 | `candidates`, `candidate_members` | base SHA, order, head SHAs, prefix SHAs, result |
@@ -345,6 +347,10 @@ Next: a maintainer decides whether invoices survive deletion
 ```
 
 Also publish a check run on the head SHA.
+
+**The queue.** With `queue` in the policy file, the comment on a PR shows everything at once that keeps it out of the queue. If nothing does, it shows `/pit queue <code>`. If an approver must accept something first, it shows the list and `/pit ack <code> <reason>`, which also queues the PR. This list has: no requirement, a comparison that failed, an AI answer that was not completely usable, a protected file, and more files than GitHub lists. Later: an earlier run of the same content that failed. A file is protected if it is in `.github/` or if the policy file names it. Its old name counts too after a move.
+
+The code is random and stands for exactly one commit, base branch, set of requirement revisions and list. Without a code, an author could push a commit between the look of the approver and the command. If one of these changes or a warning opens, the PR leaves the queue. A shorter list or a comparison that is still running does not take it out, but Pit does not land it before the comparison ends.
 
 Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`, `baseline`. Only approvers may use them, and the policy file lists the approvers. Check this when the command runs, not when it arrives. Store the comment ID, so one comment never acts twice. A program that uses an approver's own GitHub account cannot be told apart from that person. `ack` and `dismiss` need a reason and expire when inputs change. A comment that was already edited when Pit first reads it does not run, because other people can edit it too. GitHub gives times in whole seconds, so Pit cannot see an edit in the same second. An approver is told to write a new one. Pit does not answer people who are not approvers.
 

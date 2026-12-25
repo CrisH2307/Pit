@@ -76,7 +76,7 @@ func start(t *testing.T) *pit {
 	p.poller = &intake.Poller{GitHub: gh, Store: db, Repo: githubtest.Repo, Log: log}
 	p.runner = &jobs.Runner{Store: db, Log: log, Handlers: map[store.Kind]jobs.Handler{
 		store.Refresh:     intake.Refresh(gh, db),
-		store.Comment:     comment.Write(gh, db),
+		store.Comment:     comment.Write(gh, db, nil),
 		store.Check:       comment.Check,
 		store.RunCommands: command.Run(gh, db, rules.IsApprover, map[string]command.Func{"note": note}),
 	}}
@@ -343,7 +343,7 @@ func TestAnswers(t *testing.T) {
 		t.Fatal("Pit wrote on a closed issue without a command")
 	}
 	for _, tc := range []struct{ command, want string }{
-		{"/pit queue", "`queue` is not in this version yet."},
+		{"/pit resume", "`resume` is not in this version yet."},
 		{"/pit <b>@everyone</b>", "Pit does not know this command."},
 		{"/pit", "Pit does not know this command."},
 		{"/pit NOTE x\nwith more words", "Noted."},

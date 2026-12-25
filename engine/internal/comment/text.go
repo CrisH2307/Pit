@@ -9,7 +9,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/CrisH2307/Pit/engine/internal/domain"
+	"github.com/CrisH2307/Pit/engine/internal/policy"
+	"github.com/CrisH2307/Pit/engine/internal/queue"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
 
@@ -21,11 +25,20 @@ type View struct {
 	Links       []store.Link // what a pull request names
 	Comparison  store.Comparison
 	Warnings    []store.Warning
+	Queue       *queue.State    // nil if there is no queue or if the pull request is not open
 	Proposal    *store.Proposal // the rules that an approver asked for, or nil
 	Drafting    bool            // Pit reads this issue. Otherwise its text is older than Pit's first scan.
 }
 
-func load(ctx context.Context, db *store.Store, workItemID int64) (v View, err error) {
+func load(ctx context.Context, db *store.Store, workItemID int64, rules *policy.Queue) (v View, err error) {
+	if rules != nil {
+		if err := db.Locked(ctx, func(tx pgx.Tx) (err error) {
+			v.Queue, err = queue.Look(ctx, tx, workItemID, rules)
+			return err
+		}); err != nil {
+			return v, err
+		}
+	}
 	if v.Snapshot, err = db.Snapshot(ctx, workItemID); err != nil {
 		return v, err
 	}
@@ -33,6 +46,10 @@ func load(ctx context.Context, db *store.Store, workItemID int64) (v View, err e
 		return v, err
 	}
 	if v.IsPR {
+		if v.Queue != nil && v.Queue.Item != v.Item {
+			// There is a new commit since this look. The code must not appear next to it. Another comment follows.
+			v.Queue = nil
+		}
 		v.Links, err = db.Links(ctx, workItemID)
 		return v, err
 	}
@@ -56,7 +73,7 @@ func Text(v View) string {
 	fmt.Fprintf(&b, "<!-- pit item=%d revision=%d -->\n", v.Number, v.Seq)
 	head := ""
 	if v.IsPR {
-		b.WriteString(pull(v))
+		b.WriteString(pull(v) + queued(v.Queue))
 		if v.HeadSHA != "" {
 			head = fmt.Sprintf(", head `%.7s`", v.HeadSHA)
 		}
@@ -197,6 +214,41 @@ func pull(v View) string {
 	}
 	return text + "\n\nThis pull request did not activate everything, because " + why +
 		". For something that exists now, an approver can add the word `baseline` to the approve command on the issue."
+}
+
+// queued says if the pull request is in the queue, or what it needs for that.
+func queued(s *queue.State) string {
+	if s == nil {
+		return ""
+	}
+	if !s.Since.IsZero() {
+		return "\n\n**In the merge queue** since " + s.Since.UTC().Format("2006-01-02 15:04") + " UTC. " + notYet +
+			" A new commit, another target branch or a change of its requirements takes it out. An approver can write `/pit hold <reason>`."
+	}
+	text := "\n\n**Merge queue:** "
+	if s.Changed {
+		text = "\n\n**Out of the merge queue**, because something is different from what the approver accepted. "
+	}
+	switch {
+	case len(s.Missing) > 0:
+		return text + "not possible yet.\n\n" + lines(append(slices.Clone(s.Missing), s.Waiting...))
+	case len(s.Waiting) > 0:
+		return text + "Pit is not ready.\n\n" + lines(s.Waiting)
+	case len(s.Accept) > 0:
+		return text + "an approver must accept this:\n\n" + lines(s.Accept) +
+			fmt.Sprintf("\n\nNext: the approver writes `/pit ack %s <reason>`, which also puts this commit into the queue.", s.Code)
+	}
+	return text + fmt.Sprintf("an approver writes `/pit queue %s` to queue this commit.", s.Code)
+}
+
+const notYet = "This version of Pit does not test and merge yet."
+
+func lines(list []string) string {
+	var b strings.Builder
+	for _, one := range list {
+		b.WriteString(wrap("- ", one))
+	}
+	return fenced(b.String())
 }
 
 func state(l store.Link) string {

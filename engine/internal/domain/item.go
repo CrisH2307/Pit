@@ -31,6 +31,7 @@ type Item struct {
 type Head struct {
 	HeadSHA    string // Empty when it is not known.
 	BaseBranch string // the branch that it wants to change. Empty when it is not known.
+	Draft      bool   // Its author says that it is not ready.
 }
 
 // Same reports whether two views of an item have the same content. Something that one of them does not know is not a
@@ -38,6 +39,7 @@ type Head struct {
 func (a Item) Same(b Item) bool {
 	if a.HeadSHA == "" || b.HeadSHA == "" {
 		a.HeadSHA, b.HeadSHA = "", ""
+		a.Draft, b.Draft = false, false
 	}
 	if a.BaseBranch == "" || b.BaseBranch == "" {
 		a.BaseBranch, b.BaseBranch = "", ""

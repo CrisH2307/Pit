@@ -51,7 +51,12 @@ var Key = sync.OnceValue(func() []byte {
 type item struct {
 	domain.Item
 	updated time.Time
+	files   []File
+	fork    bool
 }
+
+// File is a file that a pull request changes.
+type File struct{ Name, Previous string }
 
 // Bot is the name under which the App writes.
 const Bot = "pit-test[bot]"
@@ -70,6 +75,7 @@ type Comment struct {
 type Server struct {
 	URL     string
 	Private atomic.Bool            // the repository is private
+	Hide    atomic.Bool            // The lists of files leave out the last one.
 	Readme  atomic.Pointer[string] // the Markdown of the README. Nil: there is none
 
 	mu     sync.Mutex
@@ -140,6 +146,21 @@ func (s *Server) PushSilently(number int) {
 
 // Push changes the head of a pull request.
 func (s *Server) Push(number int) { s.Edit(number, func(it *domain.Item) { it.HeadSHA = sha() }) }
+
+// Change sets the files that a pull request changes, and its head.
+func (s *Server) Change(number int, files ...File) {
+	s.Edit(number, func(it *domain.Item) { it.HeadSHA = sha() })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items[number].files = files
+}
+
+// Fork moves the commits of a pull request to another repository.
+func (s *Server) Fork(number int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items[number].fork = true
+}
 
 // Delete removes an item. GitHub does not show this as a change.
 func (s *Server) Delete(number int) {
@@ -322,6 +343,24 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer(w, 404, map[string]any{"message": "Not Found"})
+	}))
+	mux.HandleFunc("GET "+repo+"/pulls/{number}/files", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		it := s.find(r)
+		if it == nil || !it.IsPR {
+			answer(w, 404, map[string]any{"message": "Not Found"})
+			return
+		}
+		files := it.files
+		if s.Hide.Load() {
+			files = files[:len(files)-1]
+		}
+		page(w, r, s.URL, files, func(f File) any {
+			m := map[string]any{"filename": f.Name}
+			if f.Previous != "" {
+				m["previous_filename"] = f.Previous
+			}
+			return m
+		})
 	}))
 	mux.HandleFunc("GET /app", asApp(func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, map[string]any{"slug": strings.TrimSuffix(Bot, "[bot]")})
@@ -553,7 +592,15 @@ func issueMap(it *item) map[string]any {
 }
 
 func pull(it *item) any {
-	return map[string]any{"number": it.Number, "head": map[string]any{"sha": it.HeadSHA}, "base": map[string]any{"ref": it.BaseBranch}}
+	from := 1
+	if it.fork {
+		from = 2
+	}
+	return map[string]any{
+		"number": it.Number, "draft": it.Draft, "changed_files": len(it.files),
+		"head": map[string]any{"sha": it.HeadSHA, "repo": map[string]any{"id": from}},
+		"base": map[string]any{"ref": it.BaseBranch, "repo": map[string]any{"id": 1}},
+	}
 }
 
 func answer(w http.ResponseWriter, code int, v any) {

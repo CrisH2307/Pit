@@ -104,8 +104,8 @@ func ShowRequirement(ctx context.Context, tx pgx.Tx, issue int64) error {
 	return show(ctx, tx, false, issue)
 }
 
-// ShowEverywhere also asks for new comments on the other issues that say with what they were compared, if an approver
-// ever accepted one of these issues.
+// ShowEverywhere also asks for new comments on the other issues that say with what they were compared, and on their pull
+// requests, if an approver ever accepted one of these issues.
 func ShowEverywhere(ctx context.Context, tx pgx.Tx, issues ...int64) error {
 	return show(ctx, tx, true, issues...)
 }
@@ -127,13 +127,32 @@ func show(ctx context.Context, tx pgx.Tx, everywhere bool, issues ...int64) erro
 		near AS (
 			SELECT unnest($1::bigint[]) AS id UNION
 			SELECT two_item FROM warnings WHERE one_item = ANY($1) UNION
-			SELECT one_item FROM warnings WHERE two_item = ANY($1))
-		SELECT id FROM near UNION
+			SELECT one_item FROM warnings WHERE two_item = ANY($1)),
+		others AS (
+			SELECT o.work_item_id FROM current_requirements o WHERE $2 AND o.in_use AND (o.activated_at IS NULL OR o.not_compared <> '')
+				AND o.repo_id IN (SELECT repo_id FROM approved))
+		SELECT id FROM near UNION SELECT work_item_id FROM others UNION
 		SELECT l.work_item_id FROM links l JOIN work_items pr ON pr.id = l.work_item_id
 		JOIN work_items w ON w.repo_id = pr.repo_id AND w.number = l.issue
-		WHERE w.id = ANY($1) OR w.id IN (SELECT id FROM near) AND w.repo_id IN (SELECT repo_id FROM approved) UNION
-		SELECT o.work_item_id FROM current_requirements o WHERE $2 AND o.in_use AND (o.activated_at IS NULL OR o.not_compared <> '')
-			AND o.repo_id IN (SELECT repo_id FROM approved)`, issues, everywhere)
+		WHERE w.id = ANY($1) OR w.id IN (SELECT id FROM near) AND w.repo_id IN (SELECT repo_id FROM approved)
+			OR w.id IN (SELECT work_item_id FROM others)`, issues, everywhere)
+}
+
+// ShowPullsOf asks for new comments on all pull requests that name an approved requirement or the issues of these clauses.
+// They can wait for a comparison that failed. A draft delays nobody.
+func ShowPullsOf(ctx context.Context, tx pgx.Tx, r *Requirement, left []Clause) error {
+	if !r.Approved {
+		return nil
+	}
+	ids := []int64{r.ID}
+	for _, c := range left {
+		ids = append(ids, c.RequirementID)
+	}
+	comment := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, Comment) }
+	return forEach(ctx, tx, comment, `
+		SELECT DISTINCT l.work_item_id FROM requirements r JOIN work_items w ON w.id = r.work_item_id
+		JOIN work_items pr ON pr.repo_id = w.repo_id JOIN links l ON l.work_item_id = pr.id AND l.issue = w.number
+		WHERE r.id = ANY($1)`, ids)
 }
 
 func saveLinks(ctx context.Context, tx pgx.Tx, workItemID int64, issues []int) error {
@@ -234,6 +253,7 @@ func LandedPR(ctx context.Context, tx pgx.Tx, issue int64) (number int, at time.
 // Link is an issue that a pull request names.
 type Link struct {
 	Issue       int
+	itemID      int64 // of the issue, if it is known
 	Landed      bool
 	Known       bool // Pit knows an issue with this number.
 	Requirement *Requirement
@@ -243,7 +263,11 @@ type Link struct {
 
 // Links returns what a pull request names, by number.
 func (s *Store) Links(ctx context.Context, workItemID int64) ([]Link, error) {
-	rows, err := s.pool.Query(ctx, `
+	return links(ctx, s.pool, workItemID)
+}
+
+func links(ctx context.Context, q querier, workItemID int64) ([]Link, error) {
+	rows, err := q.Query(ctx, `
 		SELECT issue, landed_at IS NOT NULL, (
 			SELECT w.id FROM work_items w WHERE w.repo_id = pr.repo_id AND w.number = issue AND NOT coalesce(
 				(SELECT is_pr FROM snapshots s WHERE s.work_item_id = w.id ORDER BY seq DESC LIMIT 1), true))
@@ -251,35 +275,35 @@ func (s *Store) Links(ctx context.Context, workItemID int64) ([]Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	var links []Link
+	var list []Link
 	var ids []*int64
 	var l Link
 	var id *int64
 	if _, err := pgx.ForEachRow(rows, []any{&l.Issue, &l.Landed, &id}, func() error {
-		links, ids = append(links, l), append(ids, id)
+		list, ids = append(list, l), append(ids, id)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	for i := range links {
+	for i := range list {
 		if ids[i] == nil {
 			continue
 		}
-		l := &links[i]
-		l.Known = true
-		if l.Requirement, err = requirement(ctx, s.pool, *ids[i]); err != nil {
+		l := &list[i]
+		l.Known, l.itemID = true, *ids[i]
+		if l.Requirement, err = requirement(ctx, q, *ids[i]); err != nil {
 			return nil, err
 		}
 		if l.Requirement != nil {
-			if l.SameText, err = SameText(ctx, s.pool, *ids[i], l.Requirement, nil); err != nil {
+			if l.SameText, err = SameText(ctx, q, *ids[i], l.Requirement, nil); err != nil {
 				return nil, err
 			}
 			if l.Requirement.Approved {
-				if l.Warnings, err = s.Warnings(ctx, *ids[i]); err != nil {
+				if l.Warnings, err = warnings(ctx, q, *ids[i]); err != nil {
 					return nil, err
 				}
 			}
 		}
 	}
-	return links, nil
+	return list, nil
 }

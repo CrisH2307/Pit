@@ -24,7 +24,11 @@ type Comparison struct {
 
 // Comparison returns what Pit has compared for an issue.
 func (s *Store) Comparison(ctx context.Context, workItemID int64) (c Comparison, err error) {
-	rows, err := s.pool.Query(ctx, `
+	return comparison(ctx, s.pool, workItemID)
+}
+
+func comparison(ctx context.Context, q querier, workItemID int64) (c Comparison, err error) {
+	rows, err := q.Query(ctx, `
 		SELECT not_compared, EXISTS (SELECT FROM jobs WHERE work_item_id = $1 AND kind = 'compare' AND state <> 'done'), (SELECT author FROM snapshots WHERE work_item_id = $1 ORDER BY seq DESC LIMIT 1)
 		FROM current_requirements r WHERE work_item_id = $1 AND in_use
 			AND EXISTS (SELECT FROM clauses WHERE requirement_id = r.id AND retired_at IS NULL)`, workItemID)
@@ -35,12 +39,12 @@ func (s *Store) Comparison(ctx context.Context, workItemID int64) (c Comparison,
 	if _, err := pgx.ForEachRow(rows, []any{&c.Reason, &c.Waiting, &c.Author}, func() error { inUse = true; return nil }); err != nil || !inUse {
 		return c, err
 	}
-	if c.Requirement, err = requirement(ctx, s.pool, workItemID); err != nil {
+	if c.Requirement, err = requirement(ctx, q, workItemID); err != nil {
 		return c, err
 	}
 	// Two approved issues need only one comparison. The other one can have done it already. It leaves out the clauses
 	// that it replaces.
-	rows, err = s.pool.Query(ctx, `
+	rows, err = q.Query(ctx, `
 		SELECT o.number, o.position, o.text, o.requirement_id, coalesce(mine.complete, theirs.complete)
 		FROM current_clauses o
 		LEFT JOIN comparisons mine ON mine.requirement_id = $2 AND old_id = o.requirement_id AND old_position = o.position

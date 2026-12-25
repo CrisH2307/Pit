@@ -17,6 +17,7 @@ import (
 	"github.com/CrisH2307/Pit/engine/internal/domain"
 	"github.com/CrisH2307/Pit/engine/internal/github"
 	"github.com/CrisH2307/Pit/engine/internal/jobs"
+	"github.com/CrisH2307/Pit/engine/internal/policy"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
 
@@ -37,10 +38,10 @@ const (
 	maxRounds  = 5
 )
 
-// Write makes the comment on GitHub show what the database knows.
-func Write(gh GitHub, db *store.Store) jobs.Handler {
+// Write makes the comment on GitHub show what the database knows. Without rules, there is no merge queue.
+func Write(gh GitHub, db *store.Store, rules *policy.Queue) jobs.Handler {
 	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
-		view, err := load(ctx, db, j.WorkItemID)
+		view, err := load(ctx, db, j.WorkItemID, rules)
 		if err != nil {
 			return nil, err
 		}
