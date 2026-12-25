@@ -228,7 +228,7 @@ func enter(q *policy.Queue, accept bool) command.Func {
 		case len(s.Accept) > 0 && !accept:
 			return "Nothing was queued, because an approver must accept the list in this comment. Use the command with `ack`.", nil
 		}
-		if err := store.Enqueue(ctx, tx, c.WorkItemID, s.Code, c.Actor, reason); err != nil {
+		if err := store.Enqueue(ctx, tx, c.WorkItemID, s.Code, c.Actor, reason, c.Created); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Queued the commit `%.7s`.", s.Item.HeadSHA), nil

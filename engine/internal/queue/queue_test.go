@@ -631,3 +631,23 @@ func TestFilesFailedForAnOldCommit(t *testing.T) {
 	p.sync()
 	p.code(pr, "queue")
 }
+
+// Pit can read the commands of one round in any order. The earlier comment goes first.
+func TestTheTimeOfTheCommandDecides(t *testing.T) {
+	for _, first := range []int{2, 3} {
+		p := start(t)
+		p.approved("Users can log in")
+		p.open(true, "Requirement: #1")
+		p.open(true, "Requirement: #1")
+		for _, n := range []int{first, 5 - first} {
+			p.fake.AddComment(n, boss, "/pit queue "+p.code(n, "queue"))
+		}
+		p.sync()
+		if wait := p.one(`SELECT (min(run_after) > now())::text FROM jobs WHERE kind = 'test' AND state = 'pending'`); wait != "true" {
+			t.Error("the test starts at once, although an earlier command can still come")
+		}
+		p.look()
+		p.shows(first, "The workflows test")
+		p.shows(5-first, "It waits for its turn.")
+	}
+}

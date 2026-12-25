@@ -37,6 +37,23 @@ Keep the way to merge from `docs/design/merge-queue.md`: GitHub merges on a temp
 3. Pit counts all runs of the branch. A second run of the same commit can fail while the first one passed.
 4. The App could read the runs without the permission `actions: read`. The likely reason is that the repository is public. Pit still asks for the permission, because a private repository needs it.
 
+## The first run of the real queue
+
+On 2026-12-25, Pit itself ran on `pit-spike` with the code of commit `5fe17f4`. No case gave an error in its log.
+
+| Case | What happened |
+|---|---|
+| Normal way | The branch, one run, and `main` moved to exactly the tested commit, 91 seconds after the command |
+| A failing workflow | It needed `/pit ack`, because it changed the workflow. The test failed, and the pull request left the queue with a link to the run. The queue was not paused |
+| Two pull requests change the same line | The first one landed. The second one left the queue because of the conflict |
+| `kill -9` while the workflow runs | After the next start, Pit found the finished run in 2 seconds. There was one test and one landing |
+| An admin merges with the API | The comment says that Pit did not test it. The next pull request landed normally |
+| `main` moves during a test | Pit dropped the test, made a new commit and landed that |
+
+One thing was wrong: Pit read two commands in the same round, and the second one went first. Now the time of the command on GitHub decides.
+
+Not tried there: `hold`, `resume`, `repair`, a broken `main`, a private repository, and a kill during the landing itself.
+
 ## Not tested
 
 - A click on the merge button in a browser. Checks 6 and 7 used the API request for the same merge.

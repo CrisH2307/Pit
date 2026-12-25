@@ -442,6 +442,9 @@ func TestBranchesThatStay(t *testing.T) {
 		t.Fatalf("%d requests to delete", deletes)
 	}
 	two := p.queued()
+	if _, err := p.sql.Exec(t.Context(), `UPDATE jobs SET run_after = now() WHERE state = 'pending' AND kind = 'test'`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := p.tests.Once(t.Context()); err != nil {
 		t.Fatal(err)
 	}
