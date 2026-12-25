@@ -156,7 +156,8 @@ func TestRunUsesThePolicyFileAndTheTargetBranch(t *testing.T) {
 		var target string
 		return sql.QueryRow(t.Context(), `SELECT target_branch FROM repos WHERE polled_at IS NOT NULL`).Scan(&target) == nil && target == "qa"
 	})
-	forStranger, forApprover := fake.Open("one", false), fake.Open("two", false)
+	forStranger, forApprover, rules := fake.Open("one", false), fake.Open("two", false), fake.Open("rules", false)
+	fake.AddComment(rules, "maintainer", "/pit baseline")
 	fake.AddComment(forStranger, "stranger", "/pit queue")
 	fake.AddComment(forApprover, "maintainer", "/pit queue")
 	answered := func(number int) bool {
@@ -164,11 +165,19 @@ func TestRunUsesThePolicyFileAndTheTargetBranch(t *testing.T) {
 			return strings.Contains(c.Body, "Last command")
 		})
 	}
+	proposed := func() bool {
+		return slices.ContainsFunc(fake.Comments(rules), func(c githubtest.Comment) bool {
+			return strings.Contains(c.Body, "**Proposed rules:** none, because no AI is set up")
+		})
+	}
 	runUntil(t, vars, func() bool {
 		var waiting int
 		err := sql.QueryRow(t.Context(), `SELECT count(*) FROM commands WHERE outcome IS NULL`).Scan(&waiting)
-		return err == nil && waiting == 0 && answered(forApprover)
+		return err == nil && waiting == 0 && answered(forApprover) && proposed()
 	})
+	if !proposed() {
+		t.Fatalf("no answer to /pit baseline: %+v", fake.Comments(rules))
+	}
 	if !answered(forApprover) || answered(forStranger) {
 		t.Fatalf("answers: approver %v, stranger %v", answered(forApprover), answered(forStranger))
 	}

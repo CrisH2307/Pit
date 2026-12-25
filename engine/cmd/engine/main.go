@@ -25,6 +25,7 @@ import (
 	"github.com/CrisH2307/Pit/engine/internal/intake"
 	"github.com/CrisH2307/Pit/engine/internal/jobs"
 	"github.com/CrisH2307/Pit/engine/internal/policy"
+	"github.com/CrisH2307/Pit/engine/internal/propose"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
 
@@ -121,6 +122,8 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 		Handlers: map[store.Kind]jobs.Handler{
 			store.Draft:   draft.Run(db, model, rules.IsApprover),
 			store.Compare: compare.Run(db, model, rules.IsApprover),
+
+			store.ProposeRules: propose.Run(gh, db, model, rules.IsApprover),
 		},
 	}
 	parts.Go(func() { drafts.Run(ctx) })
