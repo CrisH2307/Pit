@@ -23,7 +23,6 @@ type Item struct {
 	HTML   string // the text as GitHub shows it. Only a read of one item has it, not a list.
 	Author string // Empty when it is not known.
 	Head
-	Draft    bool      // A pull request is not ready yet. Only a read of one item knows it.
 	Rejected bool      // An issue was closed as "not planned" or as a duplicate. Only a read of one item knows it.
 	MergedAt time.Time // Zero if it was not merged. A snapshot does not have it, but its links do.
 }
@@ -32,6 +31,7 @@ type Item struct {
 type Head struct {
 	HeadSHA    string // Empty when it is not known.
 	BaseBranch string // the branch that it wants to change. Empty when it is not known.
+	Draft      bool   // Its author says that it is not ready.
 }
 
 // Same reports whether two views of an item have the same content. Something that one of them does not know is not a
@@ -39,6 +39,7 @@ type Head struct {
 func (a Item) Same(b Item) bool {
 	if a.HeadSHA == "" || b.HeadSHA == "" {
 		a.HeadSHA, b.HeadSHA = "", ""
+		a.Draft, b.Draft = false, false
 	}
 	if a.BaseBranch == "" || b.BaseBranch == "" {
 		a.BaseBranch, b.BaseBranch = "", ""
@@ -46,7 +47,6 @@ func (a Item) Same(b Item) bool {
 	a.Author, b.Author = "", ""
 	a.MergedAt, b.MergedAt = time.Time{}, time.Time{} // The state says the same.
 	a.Rejected, b.Rejected = false, false
-	a.Draft, b.Draft = false, false
 	a.HTML, b.HTML = "", "" // It comes from the body.
 	return a == b
 }

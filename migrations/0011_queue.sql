@@ -1,6 +1,8 @@
 ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check;
 ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK (kind IN ('refresh', 'comment', 'check', 'command', 'draft', 'compare', 'propose', 'files'));
 
+ALTER TABLE snapshots ADD COLUMN draft boolean NOT NULL DEFAULT false; -- a pull request that is not ready
+
 -- What Pit read about the files of a pull request. Only with the merge queue.
 CREATE TABLE pulls (
     work_item_id bigint PRIMARY KEY REFERENCES work_items,

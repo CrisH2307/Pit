@@ -60,7 +60,9 @@ type pull struct {
 	ChangedFiles int `json:"changed_files"`
 }
 
-func (p pull) head() domain.Head { return domain.Head{HeadSHA: p.Head.SHA, BaseBranch: p.Base.Ref} }
+func (p pull) head() domain.Head {
+	return domain.Head{HeadSHA: p.Head.SHA, BaseBranch: p.Base.Ref, Draft: p.Draft}
+}
 
 // Changed lists all issues and pull requests that changed at or after a time, or all of them if it is zero.
 // It also returns GitHub's time from before the list was read. The next call can start there.
@@ -130,7 +132,7 @@ func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
 		if _, err := c.do(ctx, http.MethodGet, c.path("/pulls/%d", number), nil, &p); err != nil {
 			return domain.Item{}, err
 		}
-		it.Head, it.Draft = p.head(), p.Draft
+		it.Head = p.head()
 	}
 	return it, nil
 }

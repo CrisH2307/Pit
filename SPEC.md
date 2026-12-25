@@ -307,7 +307,7 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `deliveries` | delivery ID (unique), event, item number, time. The payload is not kept, because it is only a hint |
 | `repos` | name, times of the first and the last poll, target branch. Later: its SHA, mode, queue status, policy version |
 | `work_items` | PR or issue number |
-| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, HTML of the body, author, head SHA, base branch, time. Later: base SHA |
+| `snapshots` | item, number of the snapshot, PR or issue, state, title, body, HTML of the body, author, head SHA, base branch, if it is a draft PR, time. Later: base SHA |
 | `requirements`, `clauses` | issue, revision, hash of the text, clauses, questions, fields that are present, or the reason why there is no draft, code, approver, times of approval and activation, time and reason of the retirement. Later: entities |
 | `replacements`, `links` | the clauses that a requirement supersedes. The issues that a PR names, and when it was merged into the target branch |
 | `checks` | clause, version, steps, assertions, source |
