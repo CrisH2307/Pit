@@ -10,6 +10,12 @@ if [ -e .env ]; then
     echo "The file .env exists already, so Pit is set up. To change a setting, edit it. To start again, move .env and $config away." >&2
     exit 1
 fi
+for file in app.pem policy.json ai-key; do
+    if [ -e "$config/$file" ] && [ ! -e "$config/setup.env" ]; then
+        echo "The file $config/$file exists already. Setup never overwrites a file. Move it away to start again." >&2
+        exit 1
+    fi
+done
 docker compose version >/dev/null || { echo "Pit needs Docker with Compose. With Docker Desktop, open it first." >&2; exit 1; }
 
 umask 077
