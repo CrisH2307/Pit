@@ -170,6 +170,8 @@ A pair linked by `Supersedes` does not open a warning.
 
 ### 4.2 The required suite and `pit.yml`
 
+In v0.3, the required suite is the list of workflows in the policy file, and GitHub Actions runs them (section 3.3). The rest of this section is for a runner of Pit itself, which has no date.
+
 The required suite of a commit is:
 
 - the checks of all active clauses, except those superseded by a PR in this commit, plus

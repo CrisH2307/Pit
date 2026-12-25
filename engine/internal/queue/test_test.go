@@ -355,6 +355,63 @@ func TestGitHubRefuses(t *testing.T) {
 	}
 }
 
+// The branch on which GitHub merged stays for a while. Later, Pit deletes it.
+func TestABranchIsLeft(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "DELETE" || !strings.Contains(r.URL.Path, "/pit-tmp/") {
+			return false
+		}
+		w.WriteHeader(403)
+		return true
+	})
+	p.look()
+	p.shows(pr, out, "did not let Pit delete a branch whose name starts with `pit-tmp/`")
+	if got := p.branches(); len(got) != 1 {
+		t.Fatalf("branches = %q", got)
+	}
+	p.fake.Fault(nil)
+	p.look()
+	if got := p.branches(); len(got) > 0 {
+		t.Fatalf("branches are left: %q", got)
+	}
+}
+
+func TestAStrangeCommitOnTheBranch(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.fake.Before(func(r *http.Request) {
+		if _, name, ok := strings.Cut(r.URL.Path, "/git/ref/heads/pit/"); ok {
+			p.fake.PushTo("pit/"+name, "from a person")
+		}
+	})
+	p.look()
+	p.fake.Before(nil)
+	p.shows(pr, out, "somebody else changed the branch of the test")
+}
+
+// An outage says nothing about the pull request, however long it takes.
+func TestALongOutage(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == "GET" || !strings.Contains(r.URL.Path, "/git/") {
+			return false
+		}
+		w.WriteHeader(503)
+		return true
+	})
+	p.look()
+	p.shows(pr, in, "Pit makes a merge commit")
+	p.fake.Fault(nil)
+	p.look()
+	p.shows(pr, in, "The workflows test")
+}
+
 // A request is lost, or its answer. Pit must find out what happened, and make no second test branch.
 func TestEachRequestCanFail(t *testing.T) {
 	for _, lost := range []string{"request", "answer"} {
