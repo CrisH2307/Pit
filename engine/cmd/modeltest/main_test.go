@@ -134,7 +134,8 @@ func TestResult(t *testing.T) {
 		"busy sometimes":      {good, (func(call int) int { return map[bool]int{true: 503}[call%10 == 0] }), true, "the AI server is busy. Next try in 1m0s", 85},
 		"busy":                {good, (func(int) int { return 503 }), false, "", 31},
 		"too large":           {good, (func(call int) int { return map[int]int{2: 413}[call] }), true, "too large for the AI server (status 413). Next try in 5s", 78},
-		"wrong key":           {good, (func(int) int { return 401 }), false, "", 1},
+		"wrong key":           {good, (func(int) int { return 401 }), false, "Clashes found: 0 of 0.", 1},
+		"daily limit":         {good, (func(call int) int { return map[bool]int{true: 503}[call > 70] }), false, "Clashes found: 30 of 30. False warnings: 0. No result: 0. Cost: at most 0.1400", 101},
 		"one error":           {good, (func(call int) int { return map[int]int{1: 500}[call] }), true, "Next try in 5s", 78},
 		"three broken":        {good, (func(call int) int { return map[bool]int{true: 500}[call > 74] }), true, "No result: 3.", 80},
 		"four broken":         {good, (func(call int) int { return map[bool]int{true: 500}[call > 73] }), false, "No result: 4.", 81},
@@ -159,10 +160,11 @@ func TestOwnCases(t *testing.T) {
 	for text, want := range map[string]string{
 		`{"baseline": ["The app has a menu.", "The archive stays."], "issues": [{"clause": "Remove the archive.", "clash": 2}]}`: "Clashes found: 1 of 1.",
 		`{"baseline": ["A"], "issues": [{"clause": "B", "clash": 2}]}`:                                                           "issue 1 names the baseline clause 2",
-		`{"baseline": ["A"], "issues": [{"clause": "B", "maybe": [0, 2]}]}`:                                                      "issue 1 names the baseline clause 2",
-		`{"baseline": ["A"], "issues": [{"clause": "B", "text": "C"}]}`:                                                          "issue 1 needs a text or a clause",
-		`{"baseline": ["A"], "issues": [{"title": "B"}]}`:                                                                        "issue 1 needs a text or a clause",
+		`{"baseline": ["A"], "issues": [{"clause": "B", "clash": 1, "maybe": [0, 2]}]}`:                                          "issue 1 names the baseline clause 2",
+		`{"baseline": ["A"], "issues": [{"clause": "B", "text": "C", "clash": 1}]}`:                                              "issue 1 needs a text or a clause",
+		`{"baseline": ["A"], "issues": [{"title": "B", "clash": 1}]}`:                                                            "issue 1 needs a text or a clause",
 		`{"baseline": ["A"], "issues": [{"clause": "B", "clashes": 1}]}`:                                                         "clashes",
+		`{"baseline": ["A"], "issues": [{"clause": "B"}]}`:                                                                       "at least one issue needs a clash",
 		`{"baseline": [], "issues": [{"clause": "B"}]}`:                                                                          "at least one issue",
 	} {
 		*calls = 0

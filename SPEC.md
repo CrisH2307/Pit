@@ -517,9 +517,9 @@ Each one is an automated test.
 
 Demo repository: a small invoicing app with an HTTP API and Postgres. It is public and separate from this one.
 
-The work is split. The baseline clauses and 6 issues are written before the detector in v0.1, and the first PRs before the runner in v0.2. v0.3 ships with a small evaluation of the three clashes. The full comparison below comes with v0.4.
+The work is split. The baseline clauses and the issues are written for v0.1, and the first PRs before the runner in v0.2. v0.3 ships with a small evaluation of the three clashes. The full comparison below comes with v0.4.
 
-Label 20 PRs before building the detector: 6 clean, 4 that break their own requirement, 2 with a text conflict, 6 forming three requirement clashes, 1 that tampers with tests, 1 with prompt injection. Some clean PRs must share tables so false alarms can appear. Write checks from the requirements before writing the PRs. Keep one clash hidden while tuning prompts. Seed about 10 baseline clauses, and write 6 issues: 3 that conflict with a baseline clause and 3 that share a topic but do not conflict.
+Label 20 PRs before building the detector: 6 clean, 4 that break their own requirement, 2 with a text conflict, 6 forming three requirement clashes, 1 that tampers with tests, 1 with prompt injection. Some clean PRs must share tables so false alarms can appear. Write checks from the requirements before writing the PRs. Keep one clash hidden while tuning prompts. The issues and baseline clauses for this part are those of the model test: 50 clauses and 70 issues, 30 of them with a clash.
 
 Compare four setups on the same PRs in three arrival orders: per-PR CI only, one-at-a-time queue, Pit without AI, full Pit.
 

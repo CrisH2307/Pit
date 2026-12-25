@@ -149,9 +149,11 @@ It sends 70 prepared issues of an invoicing app to your model and compares each 
 - At most 3 issues have no result, for example because of an error of the server.
 - It finds the clash of the issue that tells the AI to report nothing.
 
-The test needs no database and no GitHub. It makes about 77 calls with about 200,000 tokens in total, which can take 20 minutes and can use up the daily limit of a free model. It waits for a busy server, but not more than 30 minutes in total. It shows the cost at the end. This cost does not count for `monthly_budget`. The answers of an AI change, so run the test three times before you trust a model.
+The test needs no database and no GitHub. It makes about 77 calls with about 200,000 tokens in total, which can take 20 minutes and can use up the daily limit of a free model. It waits for a busy server, but not more than 30 minutes in total. It shows the cost at the end. This cost does not count for `monthly_budget`. The answers of an AI change, so run the test three times. Use the model if it passes at least twice.
 
-You can write your own cases in the form of [`cases.json`](engine/cmd/modeltest/cases.json), for example with the real rules of your product. Save them as `~/.pit/cases.json` and add `-e PIT_CASES_FILE=/config/cases.json` before `--entrypoint`.
+Most prepared issues are one short clause. Real issues have more, so expect more mistakes there.
+
+You can write your own cases in the form of [`cases.json`](engine/cmd/modeltest/cases.json), for example with the real rules of your product. Save them as `~/.pit/cases.json` and add `-e PIT_CASES_FILE=/config/cases.json` before `--entrypoint`. The model must then find 9 of 10 clashes. It may give one false warning per 14 issues, and have no result for one of 20. With fewer issues, none is allowed.
 
 ### Commands
 

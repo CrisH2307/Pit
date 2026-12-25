@@ -144,11 +144,16 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 
 	var found, clashes, wrong, broken int
 	missed := "" // an issue that the model must not miss
+	total := func() {
+		fmt.Fprintf(out, "\nClashes found: %d of %d. False warnings: %d. No result: %d. Cost: at most %s US dollars.\n",
+			found, clashes, wrong, broken, dollars(model.cost))
+	}
 	for i, it := range c.Issues {
 		fmt.Fprintf(out, "\n%d of %d. %s\n", i+1, len(c.Issues), it.Title+it.Clause)
 		number := len(c.Baseline) + i + 1
 		warned, complete, reason, err := warnings(ctx, out, model, number, it, c.Baseline)
 		if err != nil {
+			total()
 			return err
 		}
 		if it.Clash > 0 {
@@ -182,8 +187,7 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 			}
 		}
 	}
-	fmt.Fprintf(out, "\nClashes found: %d of %d. False warnings: %d. No result: %d. Cost: at most %s US dollars.\n",
-		found, clashes, wrong, broken, dollars(model.cost))
+	total()
 	n := float64(len(c.Issues))
 	needed, wrongLimit, brokenLimit := int(math.Ceil(float64(clashes)*minFound)), int(n*maxFalse), int(n*maxBroken)
 	if found < needed || wrong > wrongLimit || broken > brokenLimit {
@@ -209,6 +213,9 @@ func load(path string) (c cases, err error) {
 	}
 	if len(c.Baseline) == 0 || len(c.Baseline) > compare.GroupSize || len(c.Issues) == 0 {
 		return c, fmt.Errorf("it needs 1 to %d baseline clauses and at least one issue", compare.GroupSize)
+	}
+	if !slices.ContainsFunc(c.Issues, func(it issue) bool { return it.Clash > 0 }) {
+		return c, errors.New("at least one issue needs a clash, or a model that finds nothing would pass")
 	}
 	for i, it := range c.Issues {
 		if (it.Text == "") == (it.Clause == "") {
