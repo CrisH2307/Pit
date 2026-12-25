@@ -222,12 +222,12 @@ func queued(s *queue.State) string {
 		return ""
 	}
 	if !s.Since.IsZero() {
-		return "\n\n**In the merge queue** since " + s.Since.UTC().Format("2006-01-02 15:04") + " UTC. " + notYet +
+		return "\n\n**In the merge queue** since " + s.Since.UTC().Format("2006-01-02 15:04") + " UTC. " + progress(s) +
 			" A new commit, another target branch or a change of its requirements takes it out. An approver can write `/pit hold <reason>`."
 	}
 	text := "\n\n**Merge queue:** "
-	if s.Changed {
-		text = "\n\n**Out of the merge queue**, because something is different from what the approver accepted. "
+	if why := left(s); why != "" {
+		text = "\n\n**Out of the merge queue**, because " + why + " "
 	}
 	switch {
 	case len(s.Missing) > 0:
@@ -241,7 +241,49 @@ func queued(s *queue.State) string {
 	return text + fmt.Sprintf("an approver writes `/pit queue %s` to queue this commit.", s.Code)
 }
 
-const notYet = "This version of Pit does not test and merge yet."
+// progress says what happens with a pull request that is in the queue.
+func progress(s *queue.State) string {
+	switch t := s.Test; {
+	case t == nil && len(s.Waiting) > 0:
+		return "Pit is not ready to test it. " + strings.Join(s.Waiting, " ")
+	case t == nil:
+		return "It waits for its turn."
+	case !t.Started:
+		return "Pit makes a merge commit for the test."
+	case !t.Passed:
+		return fmt.Sprintf("The workflows test its merge with the target branch, commit `%.7s`.", t.MergeSHA)
+	default:
+		return fmt.Sprintf("Its merge with the target branch passed all workflows, commit `%.7s`. This version of Pit does not merge yet.", t.MergeSHA)
+	}
+}
+
+// left says why the pull request is not in the queue any more. If an approver took it out, the answer to the command
+// says it.
+func left(s *queue.State) string {
+	why := ""
+	switch s.Left {
+	case store.EntryChanged:
+		return "something is different from what the approver accepted."
+	case store.Conflict:
+		why = "it cannot be merged: "
+	case store.Fail:
+		why = "a test of its merge with the target branch failed: "
+	case store.Flaky:
+		why = "a test of its merge with the target branch is not reliable: "
+	case store.Error:
+		why = "Pit could not test it, which says nothing about its content: "
+	default:
+		return ""
+	}
+	why += strings.TrimSuffix(s.Reason, ".")
+	if s.URL != "" {
+		why += " ([run](" + s.URL + "))"
+	}
+	if !strings.HasSuffix(why, "?") {
+		why += "."
+	}
+	return why
+}
 
 func lines(list []string) string {
 	var b strings.Builder

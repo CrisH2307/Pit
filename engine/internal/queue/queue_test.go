@@ -72,13 +72,15 @@ type pit struct {
 	sql    *pgxpool.Pool
 	poller *intake.Poller
 	runner *jobs.Runner
+	tests  *jobs.Runner // only for the tests of merges
+	gh     *github.Client
 	ai     *model
 }
 
 // start runs Pit with a queue on a repository with these open pull requests.
 func start(t *testing.T, before ...string) *pit {
 	url := testdb.URL(t)
-	log := slog.New(slog.DiscardHandler)
+	log := slog.New(slog.NewTextHandler(t.Output(), nil))
 	db, err := store.Open(t.Context(), url, log)
 	if err != nil {
 		t.Fatal(err)
@@ -99,12 +101,14 @@ func start(t *testing.T, before ...string) *pit {
 	}
 	gh.WriteGap = 0
 	isApprover := func(login string) bool { return login == boss }
-	rules := &policy.Queue{Workflows: []string{"ci.yml"}, ProtectedFiles: []string{"go.mod", "db/schema.sql", "infra/"}}
+	rules := &policy.Queue{Workflows: []string{"ci.yml"}, TimeoutMinutes: new(60), ProtectedFiles: []string{"go.mod", "db/schema.sql", "infra/"}}
 	commands := queue.Commands(rules)
 	maps.Copy(commands, approval.Commands)
 	m := &model{}
 	p := &pit{
 		T: t, fake: fake, db: db, sql: sql, ai: m,
+		gh:     gh,
+		tests:  &jobs.Runner{Store: db, Log: log, Handlers: map[store.Kind]jobs.Handler{store.RunTest: queue.Test(gh, db, rules)}},
 		poller: &intake.Poller{GitHub: gh, Store: db, Repo: githubtest.Repo, Log: log},
 		runner: &jobs.Runner{Store: db, Log: log, Handlers: map[store.Kind]jobs.Handler{
 			store.Refresh:     intake.Refresh(gh, db),
@@ -132,7 +136,7 @@ func (p *pit) sync() {
 func (p *pit) work() {
 	p.Helper()
 	for range 900 {
-		if _, err := p.sql.Exec(p.Context(), `UPDATE jobs SET run_after = now() WHERE state = 'pending' AND kind <> 'compare'`); err != nil {
+		if _, err := p.sql.Exec(p.Context(), `UPDATE jobs SET run_after = now() WHERE state = 'pending' AND kind NOT IN ('compare', 'test')`); err != nil {
 			p.Fatal(err)
 		}
 		worked, err := p.runner.Once(p.Context())

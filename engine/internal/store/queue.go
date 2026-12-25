@@ -75,6 +75,7 @@ func (s *Store) Locked(ctx context.Context, do func(pgx.Tx) error) error {
 type Candidate struct {
 	domain.Item
 	Target string // the branch that Pit merges into
+	Failed bool   // The tests of this commit failed before.
 	Pull   *Pull  // Nil: Pit has not read the files of this commit yet.
 	Links  []Named
 }
@@ -109,6 +110,11 @@ func ReadCandidate(ctx context.Context, tx pgx.Tx, workItemID int64) (c Candidat
 	}
 	if err == nil && p.HeadSHA == c.HeadSHA && p.BaseBranch == c.BaseBranch {
 		c.Pull = &p
+	}
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM candidates JOIN queue_entries e ON e.id = entry_id
+			WHERE work_item_id = $1 AND head_sha = $2 AND candidates.result IN ('fail', 'flaky'))`, workItemID, c.HeadSHA).Scan(&c.Failed); err != nil {
+		return c, err
 	}
 	named, err := links(ctx, tx, workItemID)
 	if err != nil {
@@ -160,7 +166,10 @@ type Entry struct {
 	ID     int64
 	Facts  string // what the approver accepted
 	At     time.Time
-	Result string // Empty: it is in the queue.
+	Result string // Empty: it is in the queue. Or a result of its last test, or one of the two below.
+
+	Reason string // why Pit ended it, or empty
+	URL    string // the run that decided in its newest test, or empty
 }
 
 // The results of an entry.
@@ -173,8 +182,10 @@ const (
 func LastEntry(ctx context.Context, tx pgx.Tx, workItemID int64) (*Entry, error) {
 	var e Entry
 	err := tx.QueryRow(ctx, `
-		SELECT e.id, facts, e.created_at, result FROM queue_entries e JOIN queue_codes USING (code)
-		WHERE e.work_item_id = $1 ORDER BY e.id DESC LIMIT 1`, workItemID).Scan(&e.ID, &e.Facts, &e.At, &e.Result)
+		SELECT e.id, facts, e.created_at, e.result, CASE WHEN ended_by = '' THEN ended_reason ELSE '' END, coalesce(c.url, '')
+		FROM queue_entries e JOIN queue_codes USING (code)
+		LEFT JOIN LATERAL (SELECT url FROM candidates WHERE entry_id = e.id ORDER BY id DESC LIMIT 1) c ON true
+		WHERE e.work_item_id = $1 ORDER BY e.id DESC LIMIT 1`, workItemID).Scan(&e.ID, &e.Facts, &e.At, &e.Result, &e.Reason, &e.URL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -190,7 +201,7 @@ func Enqueue(ctx context.Context, tx pgx.Tx, workItemID int64, code, actor, reas
 		INSERT INTO queue_entries (work_item_id, code, actor, reason) VALUES ($1, $2, $3, $4)`, workItemID, code, actor, storable(reason)); err != nil {
 		return fmt.Errorf("queue item %d: %w", workItemID, err)
 	}
-	return nil
+	return Request(ctx, tx, workItemID, RunTest)
 }
 
 // EndEntry takes an entry out of the queue. The actor and the reason are empty if no person did it.
@@ -200,5 +211,7 @@ func EndEntry(ctx context.Context, tx pgx.Tx, id int64, result, actor, reason st
 		WHERE id = $1 AND ended_at IS NULL`, id, result, actor, storable(reason)); err != nil {
 		return fmt.Errorf("end queue entry %d: %w", id, err)
 	}
-	return nil
+	// Its test ends too, and the next one can start.
+	item := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, RunTest) }
+	return forEach(ctx, tx, item, `SELECT work_item_id FROM queue_entries WHERE id = $1`, id)
 }
