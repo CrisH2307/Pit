@@ -1,6 +1,6 @@
 # Changes after the second review
 
-Status: waiting for approval. A second, independent review of the plan found six weak points, and you agreed with them on 2026-12-25. This note says what we build for each point, in which order, and which choices are yours.
+Status: approved on 2026-12-25. A second, independent review of the plan found six weak points, and you agreed with them on 2026-12-25. This note says what we build for each point, in which order, and which choices are yours.
 
 ## The six points
 
