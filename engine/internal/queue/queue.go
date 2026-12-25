@@ -20,15 +20,19 @@ import (
 
 // State is what the queue says about an open pull request.
 type State struct {
-	Since   time.Time   // when an approver queued it. Zero: it is not in the queue.
-	Left    string      // why it is not in the queue any more: a result of an entry, or empty
-	Reason  string      // more about that, in Pit's own words
-	URL     string      // the run that decided
-	Test    *store.Test // Nil: it waits for its turn.
-	Missing []string    // what somebody must repair
-	Waiting []string    // what Pit still does
-	Accept  []string    // what an approver must accept
-	Code    string      // for the command. Empty if something is missing, if Pit is not ready, or if it is in the queue.
+	Since   time.Time    // when an approver queued it. Zero: it is not in the queue.
+	Left    string       // why it is not in the queue any more: a result of an entry, or empty
+	Reason  string       // more about that, in Pit's own words
+	URL     string       // the run that decided
+	Test    *store.Test  // Nil: it waits for its turn.
+	Pause   *store.Pause // Nil: the queue works.
+	Repair  bool         // It goes first and repairs the target branch.
+	Landed  string       // the merge commit, if Pit merged it or an earlier commit of it
+	Whole   bool         // Landed has its newest commit.
+	Missing []string     // what somebody must repair
+	Waiting []string     // what Pit still does
+	Accept  []string     // what an approver must accept
+	Code    string       // for the command. Empty if something is missing, if Pit is not ready, or if it is in the queue.
 
 	Item  domain.Item // what these facts are about
 	entry int64
@@ -48,6 +52,21 @@ func Look(ctx context.Context, tx pgx.Tx, workItemID int64, q *policy.Queue) (*S
 	if err != nil {
 		return nil, err
 	}
+	t, err := store.OpenTest(ctx, tx, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	if t != nil && t.WorkItemID != workItemID {
+		t = nil
+	}
+	if t != nil && t.Landing { // Nothing about the pull request can stop it now.
+		return &State{Since: e.At, Test: t, Item: c.Item, entry: t.EntryID}, nil
+	}
+	if c.Pull == nil && c.State == domain.Open {
+		if err := store.RequestFiles(ctx, tx, workItemID); err != nil {
+			return nil, err
+		}
+	}
 	now, missing, waiting := check(c, q)
 	s := &State{Missing: missing, Waiting: waiting, Accept: show(now.Accept), Item: c.Item}
 	if size(s.Accept) > maxAccept { // Nobody can accept what the comment does not show.
@@ -60,11 +79,8 @@ func Look(ctx context.Context, tx pgx.Tx, workItemID int64, q *policy.Queue) (*S
 			return nil, fmt.Errorf("read queue entry %d: %w", e.ID, err)
 		}
 		if c.State == domain.Open && len(missing) == 0 && seen.covers(now) {
-			s.Since, s.entry = e.At, e.ID
-			t, err := store.OpenTest(ctx, tx, workItemID)
-			if err == nil && t != nil && t.EntryID == e.ID {
-				s.Test = t
-			}
+			s.Since, s.entry, s.Repair, s.Test = e.At, e.ID, e.Repair, t
+			s.Pause, err = store.Paused(ctx, tx, workItemID)
 			return s, err
 		}
 		if err := store.EndEntry(ctx, tx, e.ID, store.EntryChanged, "", ""); err != nil {
@@ -72,16 +88,20 @@ func Look(ctx context.Context, tx pgx.Tx, workItemID int64, q *policy.Queue) (*S
 		}
 		e.Result, e.Reason, e.URL = store.EntryChanged, "", ""
 	}
-	if c.State != domain.Open {
+	landed := e != nil && e.Result == store.EntryLanded
+	switch {
+	case landed && (c.State == domain.Merged || c.State == domain.Open && c.HeadSHA == e.HeadSHA):
+		return &State{Left: e.Result, Landed: e.MergeSHA, Whole: c.HeadSHA == e.HeadSHA, Item: c.Item}, nil
+	case c.State == domain.Merged && c.BaseBranch == c.Target:
+		return &State{Item: c.Item}, nil
+	case c.State != domain.Open:
 		return nil, nil
+	}
+	if landed {
+		s.Landed = e.MergeSHA
 	}
 	if e != nil {
 		s.Left, s.Reason, s.URL = e.Result, e.Reason, e.URL
-	}
-	if c.Pull == nil {
-		if err := store.RequestFiles(ctx, tx, workItemID); err != nil {
-			return nil, err
-		}
 	}
 	if len(missing)+len(waiting) > 0 {
 		return s, nil
@@ -92,6 +112,17 @@ func Look(ctx context.Context, tx pgx.Tx, workItemID int64, q *policy.Queue) (*S
 	}
 	s.Code, err = store.QueueCode(ctx, tx, workItemID, string(text))
 	return s, err
+}
+
+func entryFacts(ctx context.Context, tx pgx.Tx, entryID int64) (f facts, err error) {
+	text, err := store.Facts(ctx, tx, entryID)
+	if err == nil {
+		err = json.Unmarshal([]byte(text), &f)
+	}
+	if err != nil {
+		return f, fmt.Errorf("read queue entry %d: %w", entryID, err)
+	}
+	return f, nil
 }
 
 // GitHub reads a pull request.
@@ -149,7 +180,7 @@ const (
 
 // Commands is what an approver can write. Without a queue in the policy file, the commands say so.
 func Commands(q *policy.Queue) map[string]command.Func {
-	known := map[string]command.Func{"queue": enter(q, false), "ack": enter(q, true), "hold": hold(q)}
+	known := map[string]command.Func{"queue": enter(q, false), "ack": enter(q, true), "hold": hold(q), "resume": resume}
 	if q == nil {
 		for name := range known {
 			known[name] = func(context.Context, pgx.Tx, command.Call) (string, error) {
@@ -169,6 +200,8 @@ func enter(q *policy.Queue, accept bool) command.Func {
 			return "Only a pull request can be in the queue.", nil
 		case c.Now.State != domain.Open:
 			return "Nothing was queued, because this pull request is not open.", nil
+		case code == "repair" && !accept && reason == "":
+			return repair(ctx, tx, c, q)
 		case code == "" || accept == (reason == ""):
 			return "Nothing was queued. " + queueForm, nil
 		case len(reason) > maxReason:
@@ -220,6 +253,46 @@ func hold(q *policy.Queue) command.Func {
 		if s == nil || s.entry == 0 {
 			return "This pull request is not in the queue.", nil
 		}
+		if s.Test != nil && s.Test.Landing {
+			return "It is too late. Pit is merging this pull request now.", nil
+		}
 		return "Took this pull request out of the queue.", store.EndEntry(ctx, tx, s.entry, store.EntryHeld, c.Actor, c.Args)
 	}
+}
+
+// repair lets a pull request of the queue go on, although the target branch fails its own workflows.
+func repair(ctx context.Context, tx pgx.Tx, c command.Call, q *policy.Queue) (string, error) {
+	if err := store.LockClauses(ctx, tx); err != nil {
+		return "", err
+	}
+	s, err := Look(ctx, tx, c.WorkItemID, q)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case s == nil || s.entry == 0:
+		return "Nothing was done. Put this pull request into the queue first.", nil
+	case s.Pause == nil || s.Pause.Reason != store.Broken:
+		return "Nothing was done, because the queue is not paused by a broken target branch.", nil
+	}
+	if err := store.MarkRepair(ctx, tx, s.entry); err != nil {
+		return "", err
+	}
+	return "This pull request goes first, to repair the target branch.", store.Request(ctx, tx, c.WorkItemID, store.RunTest)
+}
+
+func resume(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+	if c.Args != "" {
+		return "Nothing was done. Write only `/pit resume`.", nil
+	}
+	if err := store.LockClauses(ctx, tx); err != nil {
+		return "", err
+	}
+	switch paused, err := store.Resume(ctx, tx, c.WorkItemID, c.Actor); {
+	case err != nil:
+		return "", err
+	case !paused:
+		return "The queue is not paused.", nil
+	}
+	return "The queue goes on.", nil
 }

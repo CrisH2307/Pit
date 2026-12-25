@@ -27,7 +27,7 @@ Owner: CrisH2307. Status: ready for planning. Target: 14 working days.
 
 **Goals**
 
-- G1. When merging by Pit is on, `main` only ever moves to a commit that passed every required check.
+- G1. When merging by Pit is on, `main` only ever moves to a commit that passed every required check. The one exception is an admin who uses GitHub's merge button.
 - G2. Every issue and PR gets one clear comment with cautions and evidence-based scores.
 - G3. Every decision can be explained from the database alone.
 - G4. CI minutes and AI tokens per merged PR are measured and kept low.
@@ -67,7 +67,7 @@ TypeScript is used by the demo app, and by the web page after the MVP.
 
 These rules must never be broken.
 
-- **R1.** When merging by Pit is on, `main` moves only to a SHA with a complete passing run.
+- **R1.** When merging by Pit is on, Pit moves `main` only to a SHA with a complete passing run. An admin can still use GitHub's merge button in an emergency. Pit then says in the comment that the result was not tested.
 - **R2.** Every result stores the inputs it used: head SHA, base SHA, requirement revisions, check suite version, policy version. If any input changed, the result is history and cannot authorise a merge.
 - **R3.** `fail`, `error`, `flaky`, `unknown` and `not_run` never count as `pass`.
 - **R4.** Each repository has at most one open landing.
@@ -99,23 +99,24 @@ Do not use the pull request merge endpoint. It can check the PR head but not the
 
 1. Let GitHub merge the PR with a copy of `main` on a temporary branch `pit-tmp/<random>`. Make a merge commit of the same files with `main` and the PR as its parents, and put it on a new branch `pit/<number>-<random>`. This starts the workflows of the project. The names of both branches are saved before they exist, so Pit can always delete them, and it deletes no other branch. If GitHub refuses to delete one, Pit tries again after six hours.
 2. Every 15 seconds, read the runs of that exact SHA on that branch. For each workflow in the policy file, at least one run must exist, and all must succeed at their first attempt.
-3. Fetch `main`, PR heads, PR states and requirement text again.
-4. In one transaction: lock the repository row, recheck all inputs, check that no member has an open early warning or an unfinished comparison that nobody acknowledged, insert a `land_intent`.
+3. Fetch `main`, the PR, its requirement issues and the runs again. If one differs from what Pit knows, save it first and look again.
+4. In one transaction: lock the clauses, recheck all inputs, check that there is no open early warning and no unfinished comparison that nobody acknowledged, and save the time as the land intent. From here on, nothing about the PR stops the landing, not even `/pit hold`.
 5. Update `main` to the tested SHA using the update-reference API with `force=false`. GitHub rejects this if it is not a fast-forward.
-6. Read `main` back. In one transaction, record the landing, activate its requirements and retire the clauses they supersede.
+6. Read `main` back. In one transaction, record the landing, activate the requirement revisions that the approver saw, and retire the clauses they supersede. If a newer revision became active in the meantime, that one stays. If GitHub refused step 5 although `main` did not move, try the same SHA again, at most five times (`docs/adr/0001-landing.md`).
 
 | Event | Response |
 |---|---|
 | `main` moved during testing | Discard the candidate and rebuild at once |
 | PR or requirement changed before step 4 | Discard the candidate and take that PR out of the queue |
 | A new early warning opened before step 4 | Discard the candidate, take that PR out of the queue, notify |
-| PR changed after step 4 | Land the tested head. If GitHub leaves the PR open, mark it `partly_landed` and comment that newer commits are not included. It needs a new `/pit queue` |
+| PR changed after step 4 | Land the tested head. If GitHub leaves the PR open, comment that it is partly merged and that newer commits are not included. It needs a new `/pit queue` |
 | Crash or timeout at step 5 | On restart read `main`, then finish or safely retry the same SHA |
-| `main` was forced backwards | Pause the queue and ask a maintainer |
+| `main` was forced backwards or is gone | Pause the queue and ask a maintainer |
+| GitHub refuses step 5 five times | Pause the queue and ask a maintainer to check the rulesets |
 
 Use two repository rulesets, because bypass is granted for a whole ruleset:
 
-- **Restrict updates**, with the App as the only bypass actor.
+- **Restrict updates**, with two bypass actors: the App, and admins only for pull requests. Admins can then use the merge button when Pit is off, but cannot push.
 - **Block force pushes and deletions**, with no bypass actor, so even the App cannot rewrite `main`.
 
 On GitHub Free, rulesets exist only for public repositories. Where they are missing, Pit stays in warnings-only mode.
@@ -246,7 +247,7 @@ Never escalate on the model's own confidence. The dangerous error is a cheap mod
 
 | Cause | How it is recognised | Action |
 |---|---|---|
-| `main` is broken | Base fails its own checks | Pause the queue, notify, blame nobody. An approver can queue one repair PR alone, and it lands only if its own full suite passes |
+| `main` is broken | Base fails its own checks | Pause the queue, notify, blame nobody. For a PR in the queue, an approver can write `/pit queue repair`. It goes first, and it lands only if its own full suite passes. This ends the pause, and so does `/pit resume`. If no finished run tells the state of `main`, say so. If the landing of a repair fails, that reason takes the place of the broken `main`, and only `/pit resume` helps |
 | The PR broke it | Fails alone on a healthy base | Handover note |
 | Two PRs clash | Pass alone, fail together | Hold both, notify |
 | Flaky test | Somebody started the run again, and it did not fail | Block landing, mark `flaky` |
@@ -321,16 +322,16 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `proposals` | issue, texts that Pit read, proposed rules with sources and quotes, or the reason why there are none, time |
 | `scores`, `pair_findings` | input hash, output, reasons |
 | `pulls` | commit, base branch, names of the changed files, if the list is complete, if it comes from a fork |
-| `queue_codes`, `queue_entries` | code and the facts that it stands for. Who queued a PR and why, when it left, and the result |
+| `queue_codes`, `queue_entries` | code and the facts that it stands for. Who queued a PR and why, if it repairs `main`, when it left, and the result |
 | `warnings` | both clause revisions, quotes, state, resolved by, reason |
 | `notifications` | event ID, channel, state, attempts, sent time |
-| `candidates` | queue entry, base SHA, head SHA, required workflows, names of both branches, merge SHA, times of the start and the pass, result, reason, run that decided, if the branches are gone. For batches later: members and their order |
-| `land_intents` | candidate, target SHA, state |
+| `candidates` | queue entry, base SHA, head SHA, required workflows, names of both branches, merge SHA, times of the start and the pass, result, reason, run that decided, if the branches are gone, target branch, time of the land intent, number of tries. For batches later: members and their order |
+| `pauses` | reason, commit of `main`, failed run, times, who ended it |
 | `commands` | comment ID (unique), text as first read, actor, if it was edited, result |
 | `decisions` | actor, action, reason, evidence IDs, time |
 | `handovers` | target, revision, body, delivery state. Pit's comments have no table: each run reads the real ones from GitHub |
 
-Constraints: unique delivery ID, one open candidate per repository, one open `land_intent` per repository, one active queue entry per PR, one open warning per clause pair, one notification per event and channel, one command per comment.
+Constraints: unique delivery ID, one open candidate per repository, one open pause per repository, one active queue entry per PR, one open warning per clause pair, one notification per event and channel, one command per comment.
 
 ## 8. Bot behaviour
 
@@ -523,7 +524,7 @@ Each one is an automated test.
 - **AC34.** No file in a PR or in the tested repository can change the approvers, the AI endpoint or the budget.
 - **AC35.** While `main` is broken, one repair PR chosen by an approver can land if its full suite passes. Nothing else can.
 - **AC36.** The build and the running app cannot reach the internet, and install scripts from packages do not run. A PR that changes only a script in `package.json` cannot run it during the install step.
-- **AC37.** A PR that gets new commits after the land intent lands only its tested head, is marked `partly_landed` if it stays open, and needs a new `/pit queue`.
+- **AC37.** A PR that gets new commits after the land intent lands only its tested head, is shown as partly merged if it stays open, and needs a new `/pit queue`.
 - **AC38.** `/pit baseline` reads only the README and closed issues that approvers opened, shows no rule without a word-for-word quote, and never makes a clause count.
 
 ## 13. Demo and evaluation

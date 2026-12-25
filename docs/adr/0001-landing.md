@@ -38,8 +38,8 @@ GitHub's documentation allows an App to bypass a ruleset, but it does not mentio
    - `main` no longer contains that base: pause the queue and ask a maintainer, as section 3.3 says.
    - `main` did not move after a refusal: wait a few seconds and retry the same SHA, at most five times. Then pause and report, because a rule or a permission refuses the update. `docs/adr/0002-test-on-a-branch.md` says why one refusal is not enough.
    - `main` did not move after a lost answer: retry the same SHA.
-2. Merged PRs were seen as merged within 6 seconds. Mark a PR `partly_landed` only if it is still open and its head differs from the tested head. If the head is the same, keep polling for a limited time, then report an error.
-3. The `partly_landed` state is needed. GitHub left such a PR open for the 2 minutes we watched. This was one test, with an empty newer commit pushed before the landing.
+2. Merged PRs were seen as merged within 6 seconds. Call a PR partly merged only if it is still open and its head differs from the tested head. If the head is the same, the comment says that GitHub does not show the merge yet.
+3. Pit must show this case. GitHub left such a PR open for the 2 minutes we watched. This was one test, with an empty newer commit pushed before the landing.
 4. If the commit has no author, GitHub writes the App as the author. v0.2 must decide which author a merge commit shows.
 
 ## Not tested

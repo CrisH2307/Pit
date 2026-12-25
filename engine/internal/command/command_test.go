@@ -343,7 +343,7 @@ func TestAnswers(t *testing.T) {
 		t.Fatal("Pit wrote on a closed issue without a command")
 	}
 	for _, tc := range []struct{ command, want string }{
-		{"/pit resume", "`resume` is not in this version yet."},
+		{"/pit confirm", "`confirm` is not in this version yet."},
 		{"/pit <b>@everyone</b>", "Pit does not know this command."},
 		{"/pit", "Pit does not know this command."},
 		{"/pit NOTE x\nwith more words", "Noted."},

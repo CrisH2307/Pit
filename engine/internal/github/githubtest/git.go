@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/CrisH2307/Pit/engine/internal/domain"
 )
 
 // Commit is a commit in the fake. A tree is only a name.
@@ -66,6 +68,15 @@ func (s *Server) PushTo(branch, message string) (made string) {
 		g.move(branch, made, s.now)
 	})
 	return made
+}
+
+// Rewrite sets a branch to any commit, as a force push does. An empty one deletes it.
+func (s *Server) Rewrite(branch, sha string) {
+	s.git(func(g *gitState) {
+		if g.branches[branch] = sha; sha == "" {
+			delete(g.branches, branch)
+		}
+	})
 }
 
 // EditRuns changes the runs. The function returns the new list.
@@ -172,6 +183,45 @@ func (s *Server) handleGit(mux *http.ServeMux) {
 		}
 		g.move(name, in.SHA, s.now)
 		answer(w, 201, map[string]any{"ref": in.Ref})
+	}))
+	mux.HandleFunc("PATCH "+repo+"/git/refs/heads/{name...}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			SHA   string
+			Force *bool
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		name := r.PathValue("name")
+		old, ok := g.branches[name]
+		if !ok || in.Force == nil || *in.Force || !g.contains(in.SHA, old) {
+			refuse(w, 422, "Update is not a fast forward")
+			return
+		}
+		if old != in.SHA {
+			g.move(name, in.SHA, s.now)
+		}
+		for _, it := range s.items {
+			if it.IsPR && it.State == domain.Open && it.BaseBranch == name && g.contains(in.SHA, it.HeadSHA) {
+				s.touch(it)
+				it.State, it.MergedAt = domain.Merged, it.updated
+			}
+		}
+		answer(w, 200, map[string]any{"object": map[string]any{"sha": in.SHA}})
+	}))
+	mux.HandleFunc("GET "+repo+"/compare/{range}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		old, sha, _ := strings.Cut(r.PathValue("range"), "...")
+		status := "diverged"
+		switch {
+		case !known(old) || !known(sha):
+			refuse(w, 404, "Not Found")
+			return
+		case old == sha:
+			status = "identical"
+		case g.contains(sha, old):
+			status = "ahead"
+		case g.contains(old, sha):
+			status = "behind"
+		}
+		answer(w, 200, map[string]any{"status": status})
 	}))
 	mux.HandleFunc("DELETE "+repo+"/git/refs/heads/{name...}", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := g.branches[r.PathValue("name")]; !ok {

@@ -17,13 +17,17 @@ import (
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
 
-// Git makes merge commits and reads the runs of workflows.
+// Git makes merge commits, moves the target branch and reads the runs of workflows.
 type Git interface {
 	Branch(ctx context.Context, name string) (sha string, err error)
 	CreateBranch(ctx context.Context, name, sha string) error
 	DeleteBranch(ctx context.Context, name string) error
 	Merge(ctx context.Context, temporary, base, head, message string) (sha string, err error)
 	Runs(ctx context.Context, branch, sha string) ([]github.Run, error)
+	Contains(ctx context.Context, sha, old string) (bool, error)
+	MoveBranch(ctx context.Context, name, sha string) error
+	Item(ctx context.Context, number int) (domain.Item, error)
+	CheckRepo(ctx context.Context) error
 }
 
 const (
@@ -64,6 +68,13 @@ func Test(gh Git, db *store.Store, q *policy.Queue) jobs.Handler {
 		case n.test == nil && !n.ready:
 			return again(testEvery, nothing)
 		}
+		if n.test != nil && n.test.Landing {
+			save, wait, err := land(ctx, gh, n.test)
+			if err != nil {
+				return nil, slow(ctx, err)
+			}
+			return again(wait, save)
+		}
 		base, err := gh.Branch(ctx, n.state.Item.BaseBranch)
 		if err != nil {
 			v := verdict{Result: store.Error, Reason: "GitHub did not let Pit read the target branch. " + needContents}
@@ -84,7 +95,7 @@ func Test(gh Git, db *store.Store, q *policy.Queue) jobs.Handler {
 		if !slices.Equal(n.test.Workflows, q.Workflows) {
 			return again(0, end(ctx, n.test, verdict{Result: store.Dropped, Reason: "The policy file names other workflows now."}))
 		}
-		save, wait, err := step(ctx, gh, j, n, q)
+		save, wait, err := step(ctx, gh, db, j, n, q)
 		if err != nil {
 			return nil, slow(ctx, err)
 		}
@@ -150,6 +161,10 @@ func turn(ctx context.Context, db *store.Store, workItemID int64, q *policy.Queu
 		if err != nil {
 			return err
 		}
+		if t != nil && t.Landing {
+			n = now{t.WorkItemID, nil, t, false}
+			return nil
+		}
 		if t != nil {
 			var s *State
 			if q != nil {
@@ -172,6 +187,10 @@ func turn(ctx context.Context, db *store.Store, workItemID int64, q *policy.Queu
 		if err != nil {
 			return err
 		}
+		pause, err := store.Paused(ctx, tx, workItemID)
+		if err != nil {
+			return err
+		}
 		for _, e := range waiting {
 			s, err := Look(ctx, tx, e.WorkItemID, q)
 			if err != nil {
@@ -180,7 +199,7 @@ func turn(ctx context.Context, db *store.Store, workItemID int64, q *policy.Queu
 			if s == nil || s.entry != e.EntryID {
 				continue
 			}
-			if len(s.Waiting) == 0 {
+			if len(s.Waiting) == 0 && (pause == nil || pause.Reason == store.Broken && e.Repair) {
 				n = now{e.WorkItemID, s, nil, true}
 				return nil
 			}
@@ -196,10 +215,10 @@ func turn(ctx context.Context, db *store.Store, workItemID int64, q *policy.Queu
 // begin saves a new test, if the pull request is still in the queue.
 func begin(ctx context.Context, tx pgx.Tx, workItemID int64, base string, q *policy.Queue) error {
 	s, err := Look(ctx, tx, workItemID, q)
-	if err != nil || s == nil || s.entry == 0 || len(s.Waiting) > 0 {
+	if err != nil || s == nil || s.entry == 0 || len(s.Waiting) > 0 || s.Pause != nil && !s.Repair {
 		return err
 	}
-	if err := store.StartTest(ctx, tx, store.Queued{EntryID: s.entry, WorkItemID: workItemID}, s.Item.Number, base, s.Item.HeadSHA, q.Workflows); err != nil {
+	if err := store.StartTest(ctx, tx, store.Queued{EntryID: s.entry, WorkItemID: workItemID}, s.Item, base, q.Workflows); err != nil {
 		return err
 	}
 	return store.Request(ctx, tx, workItemID, store.Comment)
@@ -212,7 +231,7 @@ func refused(ctx context.Context, j *store.Job, err error) bool {
 }
 
 // step does the next thing for the open test. It returns how long to wait before the one after it.
-func step(ctx context.Context, gh Git, j *store.Job, n now, q *policy.Queue) (save result, wait time.Duration, err error) {
+func step(ctx context.Context, gh Git, db *store.Store, j *store.Job, n now, q *policy.Queue) (save result, wait time.Duration, err error) {
 	t := n.test
 	giveUp := func(err error, reason string) (result, time.Duration, error) {
 		if !refused(ctx, j, err) {
@@ -253,8 +272,6 @@ func step(ctx context.Context, gh Git, j *store.Job, n now, q *policy.Queue) (sa
 			}
 			return store.Request(ctx, tx, t.WorkItemID, store.Comment)
 		}, testEvery, nil
-	case t.Passed:
-		return func(pgx.Tx) error { return nil }, testEvery, nil
 	}
 	timeout := time.Duration(*q.TimeoutMinutes) * time.Minute
 	runs, err := gh.Runs(ctx, t.Branch, t.MergeSHA)
@@ -264,14 +281,25 @@ func step(ctx context.Context, gh Git, j *store.Job, n now, q *policy.Queue) (sa
 	v := judge(runs, q.Workflows, t.Age, timeout)
 	switch {
 	case v.Passed:
-		return func(tx pgx.Tx) error {
-			if err := store.TestPassed(ctx, tx, t.ID); err != nil {
-				return err
-			}
-			return store.Request(ctx, tx, t.WorkItemID, store.Comment)
-		}, testEvery, nil
+		return prepare(ctx, gh, db, n, t.Passed, func(tx pgx.Tx) (*State, error) { return Look(ctx, tx, t.WorkItemID, q) })
 	case v.Result == "":
 		return func(pgx.Tx) error { return nil }, testEvery, nil
+	case v.Result == store.Fail && !t.Repair:
+		// The pull request is not to blame if the target branch fails too.
+		ok, known, url, err := healthy(ctx, gh, t)
+		switch {
+		case err != nil && !refused(ctx, j, err):
+			return nil, 0, err
+		case known && !ok:
+			return func(tx pgx.Tx) error {
+				if err := store.PauseQueue(ctx, tx, t.WorkItemID, store.Pause{Reason: store.Broken, SHA: t.BaseSHA, URL: url}); err != nil {
+					return err
+				}
+				return end(ctx, t, verdict{Result: store.Dropped, Reason: "The target branch fails too.", URL: v.URL})(tx)
+			}, 0, nil
+		case !known:
+			v.Reason += ", and Pit does not know if the target branch passes it"
+		}
 	}
 	return end(ctx, t, v), 0, nil
 }

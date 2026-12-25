@@ -28,6 +28,7 @@ Keep the way to merge from `docs/design/merge-queue.md`: GitHub merges on a temp
 | 4. A lost answer, then the same request again | Pit's side closed the connection after 150 ms. `main` had not moved. The second request gave 422, "Reference cannot be updated". The third one gave 200 | **Different from the plan** |
 | 5. A pull request that changes a workflow | The merge, the branch, the run and the landing all worked, although the App has no permission for workflows | Recorded |
 | 6. The merge button without an exception for admins | 405, "Repository rule violations found". `main` did not move | Pass |
+| 7. The same merge by an admin, after the ruleset got the exception "admins, for pull requests only" | 200, the pull request is merged. A direct push by the same admin was refused, "Cannot update this protected ref" | Pass |
 
 ## What this means for the code
 
@@ -38,7 +39,8 @@ Keep the way to merge from `docs/design/merge-queue.md`: GitHub merges on a temp
 
 ## Not tested
 
-- The merge button for an admin, with the exception in the ruleset (choice A of the plan). It needs a change of the ruleset of `pit-spike`.
+- A click on the merge button in a browser. Checks 6 and 7 used the API request for the same merge.
+- A person who may push but is not an admin, after the ruleset got the exception.
 - A new workflow file, or a workflow change that comes from a fork. Check 5 added one comment line to an existing file, on a branch of the same repository.
 - Private repositories and repositories of an organization.
 - A commit that waits longer than a few seconds for its first run. The limit of 5 minutes is a guess.

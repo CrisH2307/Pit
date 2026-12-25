@@ -78,13 +78,13 @@ GitHub also makes a test merge for each pull request, but Pit cannot use it. Sin
 
 The spec also repeats a failed test once. Here, Pit does not, because a repeated run costs minutes and a flaky test cannot land in any case. If the same content comes back after a failure, it needs `ack`.
 
-If tests fail, Pit looks at the finished runs for exactly the current commit of `main`. If one of them failed, `main` is broken: Pit pauses the queue and does not blame the pull request. If there is none, the comment says that nobody knows if `main` is healthy. `/pit queue repair` then tests one pull request that repairs `main`, and nothing else can land before it.
+If tests fail, Pit looks at the finished runs for exactly the current commit of `main`. If one of them failed, `main` is broken: Pit pauses the queue and does not blame the pull request. If there is none, the comment says that nobody knows if `main` is healthy. For a pull request that is in the queue, `/pit queue repair` then lets it go first, and nothing else can land before it.
 
 ## Landing
 
 The steps are the ones of section 3.3 of the spec:
 
-1. Pit reads `main`, the pull request, the text of its requirements, the runs and the policy file again. If only `main` or the policy file changed, it makes a new merge commit and tests that. If something changed that the approver has not seen, the pull request leaves the queue.
+1. Pit reads `main`, the pull request, the text of its requirements and the runs again. It reads the policy file only at its start. If only `main` or the list of workflows changed, it makes a new merge commit and tests that. If something changed that the approver has not seen, the pull request leaves the queue.
 2. In one transaction, Pit checks the warnings, comparisons and approvals again and saves what it is going to do.
 3. Pit moves `main` with `force=false`. GitHub refuses this if `main` moved in the meantime. If GitHub refuses it although `main` did not move, Pit waits a few seconds and tries again, at most five times.
 4. Pit reads `main` back, saves the landing, makes the new clauses active, and deletes the branch.
@@ -112,7 +112,7 @@ The queue works without it in the order of arrival, so nobody waits for you. Bat
 
 ## What to test on `pit-spike` first
 
-The results are in `docs/adr/0002-test-on-a-branch.md`. All points are done, except the button for an admin.
+The results are in `docs/adr/0002-test-on-a-branch.md`. All points are done.
 
 The first test proved that the App can move a protected `main`. These points are new:
 

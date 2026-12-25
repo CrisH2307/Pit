@@ -46,21 +46,24 @@ type querier interface {
 
 // requirement returns the requirement that counts for an issue, or nil. This is the active one, or else the newest.
 func requirement(ctx context.Context, q querier, workItemID int64) (*Requirement, error) {
+	return loadRequirement(ctx, q, `work_item_id = $1 ORDER BY activated_at IS NOT NULL DESC, revision DESC LIMIT 1`, workItemID)
+}
+
+func loadRequirement(ctx context.Context, q querier, where string, id int64) (*Requirement, error) {
 	r := &Requirement{}
 	err := q.QueryRow(ctx, `
 		SELECT id, text_hash, by_ai, reason, again, questions, present, coalesce(code, ''),
 			approved_at IS NOT NULL, activated_at IS NOT NULL,
 			ARRAY(SELECT text FROM clauses WHERE requirement_id = r.id ORDER BY position),
 			ARRAY(SELECT position FROM clauses WHERE requirement_id = r.id AND retired_at IS NOT NULL ORDER BY position)
-		FROM requirements r WHERE work_item_id = $1
-		ORDER BY activated_at IS NOT NULL DESC, revision DESC LIMIT 1`, workItemID).
+		FROM requirements r WHERE `+where, id).
 		Scan(&r.ID, &r.TextHash, &r.ByAI, &r.Reason, &r.Again, &r.Questions, &r.Present, &r.Code,
 			&r.Approved, &r.Active, &r.Clauses, &r.Retired)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read the requirement of item %d: %w", workItemID, err)
+		return nil, fmt.Errorf("read a requirement of %d: %w", id, err)
 	}
 	rows, err := q.Query(ctx, `
 		SELECT number, position, text, c.requirement_id
