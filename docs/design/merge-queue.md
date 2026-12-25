@@ -32,7 +32,9 @@ One new GitHub permission: read the runs of GitHub Actions (`actions: read`). Th
 
 ## Entering the queue
 
-`/pit queue` works only for approvers. It is the approval to merge **this commit**, and Pit does not look at GitHub's own reviews. After a new commit, another target branch, another `Requirement:` line or a changed text of a requirement, the pull request leaves the queue and needs a new command. Otherwise the author could add code after the approval. Pit refuses it, and lists everything that is missing at once, if:
+`/pit queue` works only for approvers. It is the approval to merge **this commit**, and Pit does not look at GitHub's own reviews. After a new commit, another target branch, another `Requirement:` line or a changed text of a requirement, the pull request leaves the queue and needs a new command. Otherwise the author could add code after the approval.
+
+Pit refuses the command, and lists everything that is missing at once, if:
 
 - the pull request is closed, a draft, comes from a fork, or goes to another branch than the target branch
 - it has a text conflict with `main`
@@ -57,9 +59,9 @@ The code works like the one for approvals: it stands for exactly the list that P
 3. Pit creates the branch `pit/<number>-<random>`. This starts the project's workflows.
 4. Every 15 seconds, Pit reads the runs of this commit. For each workflow in the policy file, there must be at least one run of this file, started by a push, on this branch, for this commit. **All** these runs must be finished with `success` at their first attempt. One good run does not hide a failed one.
 
-GitHub also makes a test merge for each pull request, but Pit cannot use it. Since [February 2026](https://github.blog/changelog/2026-02-19-changes-to-test-merge-commit-generation-for-pull-requests/), GitHub does not always renew it when `main` moves.
-
 So Pit needs no Git, no copy of the code, and never runs the code of a pull request.
+
+GitHub also makes a test merge for each pull request, but Pit cannot use it. Since [February 2026](https://github.blog/changelog/2026-02-19-changes-to-test-merge-commit-generation-for-pull-requests/), GitHub does not always renew it when `main` moves.
 
 | What Pit sees | Result |
 |---|---|
