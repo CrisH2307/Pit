@@ -30,13 +30,14 @@ permissions:
 Check these points for each workflow that must pass:
 
 - **No `paths` and no `paths-ignore` at `push`.** The workflow may otherwise not start, and Pit then waits 5 minutes and gives up.
-- **Only read permission**, as in the example. The code of a pull request runs here before it is on `main`.
+- **Secrets.** The code of a pull request runs here before it is on `main`, and such a run can read the secrets of your repository, also with read-only permission. Use only secrets for tests in these workflows. Read every change in `.github` before you write `/pit ack`, because Pit runs the workflow with this change.
+- **Only read permission**, as in the example. Look at `permissions` inside the jobs too, because they count more.
 - **`concurrency`**: if you use it, the group must contain `${{ github.ref }}`. Otherwise one run can cancel another one.
-- **Jobs with `if:`**: GitHub shows a workflow as passed even if such a job was skipped. Pit cannot see that.
+- **Jobs with `if:`**: GitHub shows a workflow as passed even if such a job was skipped, and Pit cannot see that. So each important job must also run for a push, not only for a pull request.
 
-A workflow that **deploys** or uses secrets must not run on `pit/**`. If it has `on: push` without `branches`, it runs on every branch, so add `branches: [main]`.
+A workflow that **deploys** or uses secrets must not run on `pit/**`. If it has `on: push` without `branches`, it runs on every branch, so add `branches: [main]`. If it also runs for tags, add your `tags` too, because `branches` alone stops them.
 
-Bring this change to `main` before you go on. A pull request that is older gets it with the merge.
+Bring this change to `main` before you go on. If a pull request is older than this change, Pit's merge with `main` adds it.
 
 ## 2. Give the App two more permissions
 
@@ -51,7 +52,7 @@ Pit does not need the permission **Workflows**. In our test, it could land a sma
 
 ## 3. Protect `main` with two rules
 
-GitHub calls them rulesets. The first one lets only Pit change `main`, and admins only with the merge button of a pull request. The second one stops everybody, also Pit, from deleting `main` or removing commits from it.
+GitHub calls them rulesets. The first one lets only Pit change `main`, and admins only with the merge button of a pull request. The second one stops everybody, also Pit, from deleting `main` or removing commits from it. From this step on, people who are not admins cannot merge until step 5 works.
 
 They are ready as files. The first one needs the number of your App. In the folder `Pit`, run:
 
@@ -61,22 +62,22 @@ sed "s/\"actor_id\": 0,/\"actor_id\": $id,/" docs/rulesets/only-pit-changes-main
 grep Integration ~/.pit/only-pit-changes-main.json
 ```
 
-The last line must show the number of your App, not 0 and not an empty place.
+The last line must show the number of your App. It must not be 0 or empty.
 
 Then import both files: `~/.pit/only-pit-changes-main.json` and `docs/rulesets/nobody-rewrites-main.json`. For each one, in your repository:
 
 1. Open **Settings**, then **Rules** or **Rulesets** on the left, then **Rulesets**.
-2. Open the list at **New ruleset**, and choose **Import a ruleset**. On a Mac, press Cmd+Shift+. in the file window to see the folder `.pit`.
+2. Open the list at **New ruleset**, and choose **Import a ruleset**. If the file window does not show the folder `.pit`, press Cmd+Shift+. on a Mac, or Ctrl+H in most Linux windows.
 3. Look at the **Bypass list**. For the first rule, it must show your App, and the repository admins only for pull requests. If one is missing, add it. For the second rule, the list must be empty.
 4. Click **Create**.
 
 If your pull requests go to another branch than the default branch, change the target of both rules to this branch. It must be the one in `PIT_TARGET_BRANCH`.
 
-If `main` has other rules already, for example "Require a pull request" or "Require status checks", they also apply to Pit. Pit then cannot move `main`, and it pauses the queue and says so. Remove these rules, or add the App to their bypass list.
+If `main` has other rules already, for example "Require a pull request" or "Require status checks", they also apply to Pit and can stop it. Pit then pauses the queue and says so. Remove these rules, or add the App to their bypass list.
 
 ## 4. Name the workflows
 
-Add `queue` to `~/.pit/policy.json`, next to `approvers`:
+Add `queue` to `~/.pit/policy.json`, next to `approvers`. This is only one part of the file, so put a comma between it and the other parts:
 
 ```json
 "queue": {
@@ -94,8 +95,10 @@ Then restart Pit:
 
 ```sh
 docker compose restart pit
-docker compose logs --since 1m pit
+docker compose logs -f pit
 ```
+
+The end of the log must say `engine started`, without an `ERROR` after it. Press Ctrl+C to stop watching.
 
 ## 5. Land the first pull request
 
@@ -120,14 +123,23 @@ Only approvers can use them, on the pull request itself. `resume` works on any i
 
 ## If something goes wrong
 
+After most problems, the pull request is out of the queue. Repair the cause, then copy the new command from Pit's comment.
+
 | The comment says | What to do |
 |---|---|
-| The workflow did not start | Step 1: `pit/**` is missing in `branches`, or the workflow has `paths` |
-| The App may have no permission | Step 2: the owner has not accepted the new permissions yet |
+| A test of the merge with the target branch failed | Open the run that the comment links, and push a correction. To test the same commit again, use the `/pit ack` command of the comment |
+| The result is not reliable | The workflow passed only after somebody started it again. Repair the unstable test |
+| It cannot be merged | There is a text conflict. Merge `main` into the pull request and solve it |
+| The workflow did not start | Step 1: the workflow does not run on push, `pit/**` is missing in `branches`, or it has `paths`. Or the name in `workflows` of the policy file is wrong |
+| It was not finished after some minutes | Look at the run. If it only needs more time, use a higher `timeout_minutes` |
+| Does the App have the permission ...? | Step 2 is not done, or the owner has not accepted the new permissions yet |
+| Something is different from what the approver accepted | Somebody changed the pull request or its requirement. Read it again before you write the new command |
 | GitHub did not let Pit change the target branch | Step 3: the App is not in the bypass list, or another rule stops it. Then `/pit resume` |
-| The target branch fails its own workflows | `main` is broken. Queue the pull request that repairs it, and write `/pit queue repair` on it. If the failure was only an accident, write `/pit resume` |
+| The target branch fails its own workflows | `main` is broken. Queue the pull request that repairs it, and write `/pit queue repair` on it. If it was not a real error, for example a network problem, write `/pit resume` |
 | The target branch lost commits | Somebody rewrote `main`. Look at what is missing, then `/pit resume` |
 
 ## Turn it off
 
-Remove `queue` from the policy file and restart Pit. Then delete the first rule. Otherwise only admins can merge.
+1. Remove `queue` from the policy file and restart Pit. Pull requests that are in the queue wait there, and go on if you turn it on again.
+2. Delete the first rule. Otherwise only admins can merge.
+3. Set the permission **Contents** of the App back to **No access**, or to **Read-only** if Pit reads the README of a private repository. Set **Actions** to **No access**. Otherwise a stolen key can still change your code.
