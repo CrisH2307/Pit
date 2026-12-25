@@ -139,12 +139,13 @@ func (s *Store) Cleaned(ctx context.Context, id int64) error {
 type Queued struct {
 	EntryID, WorkItemID int64
 	Repair              bool
+	At                  time.Time // when it entered the queue
 }
 
 // Queue returns the pull requests in the queue of the repository of an item, in the order of arrival.
 func Queue(ctx context.Context, tx pgx.Tx, workItemID int64) ([]Queued, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT e.id, e.work_item_id, repair FROM queue_entries e JOIN work_items w ON w.id = e.work_item_id
+		SELECT e.id, e.work_item_id, repair, e.created_at FROM queue_entries e JOIN work_items w ON w.id = e.work_item_id
 		WHERE ended_at IS NULL AND w.repo_id = (SELECT repo_id FROM work_items WHERE id = $1) ORDER BY e.id`, workItemID)
 	if err != nil {
 		return nil, err

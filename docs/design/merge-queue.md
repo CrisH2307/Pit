@@ -108,6 +108,8 @@ One pull request at a time. The most important one goes first, each day of waiti
 func Next(waiting []Entry, now time.Time) (Entry, bool)
 ```
 
+The function is in `engine/internal/domain/order.go` and its tests are in `order_test.go`. The tests are switched off with `t.Skip` until you write it. Only full days count, and an importance that nobody set counts as 3. Nobody can set the importance yet, and this plan does not say how. Until then the rule gives the order of arrival too.
+
 The queue works without it in the order of arrival, so nobody waits for you. Batches and the failure search stay in v0.4.
 
 ## What to test on `pit-spike` first

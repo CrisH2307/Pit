@@ -42,7 +42,7 @@ const (
 
 type result = func(pgx.Tx) error
 
-// Test merges the pull requests of the queue with the target branch, one at a time and in the order of arrival, and lets
+// Test merges the pull requests of the queue with the target branch, one at a time and in the order of domain.Next, and lets
 // the workflows test the result. Each job does one step. Only the job of the pull request whose turn it is goes on.
 // There must be only one runner for it.
 func Test(gh Git, db *store.Store, q *policy.Queue) jobs.Handler {
@@ -191,6 +191,8 @@ func turn(ctx context.Context, db *store.Store, workItemID int64, q *policy.Queu
 		if err != nil {
 			return err
 		}
+		var ready []domain.Entry
+		states := map[int64]now{}
 		for _, e := range waiting {
 			s, err := Look(ctx, tx, e.WorkItemID, q)
 			if err != nil {
@@ -200,11 +202,16 @@ func turn(ctx context.Context, db *store.Store, workItemID int64, q *policy.Queu
 				continue
 			}
 			if len(s.Waiting) == 0 && (pause == nil || pause.Reason == store.Broken && e.Repair) {
-				n = now{e.WorkItemID, s, nil, true}
-				return nil
+				ready = append(ready, domain.Entry{ID: e.EntryID, Queued: e.At})
+				states[e.EntryID] = now{e.WorkItemID, s, nil, true}
 			}
 			if n.workItemID == 0 {
 				n = now{e.WorkItemID, s, nil, false}
+			}
+		}
+		if next, ok := domain.Next(ready, time.Now()); ok {
+			if n, ok = states[next.ID]; !ok {
+				return fmt.Errorf("domain.Next returned entry %d, which is not in the list", next.ID)
 			}
 		}
 		return nil
