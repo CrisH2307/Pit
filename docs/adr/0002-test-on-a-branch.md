@@ -46,7 +46,7 @@ On 2026-12-25, Pit itself ran on `pit-spike` with the code of commit `5fe17f4`. 
 | Normal way | The branch, one run, and `main` moved to exactly the tested commit, 91 seconds after the command |
 | A failing workflow | It needed `/pit ack`, because it changed the workflow. The test failed, and the pull request left the queue with a link to the run. The queue was not paused |
 | Two pull requests change the same line | The first one landed. The second one left the queue because of the conflict |
-| `kill -9` while the workflow runs | After the next start, Pit found the finished run in 2 seconds. There was one test and one landing |
+| `kill -9` while the workflow waits to start | After the next start, Pit found the finished run in 2 seconds. There was one test and one landing |
 | An admin merges with the API | The comment says that Pit did not test it. The next pull request landed normally |
 | `main` moves during a test | Pit dropped the test, made a new commit and landed that |
 
