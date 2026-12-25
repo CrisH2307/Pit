@@ -17,13 +17,13 @@ type Call struct {
 	Model      string
 	WorkItemID int64
 	ByApprover bool  // The call uses the budget of the approvers.
-	Compare    bool  // It compares clauses. Otherwise it drafts them.
+	Compare    bool  // It compares clauses or proposes rules. Otherwise it drafts them.
 	Cost       int64 // the highest possible cost, in millionths of a US dollar
 }
 
 // The limits that do not depend on the budget.
 const (
-	callsPerInput = 2 // The second one is for a bad answer or a crash. A comparison gets two new ones each day.
+	callsPerInput = 2 // The second one is for a bad answer or a crash. A comparison or a proposal gets two new ones each day.
 	textsPerDay   = 5 // for one issue
 
 	// Comparisons for one issue. A stranger could change their issue again and again.

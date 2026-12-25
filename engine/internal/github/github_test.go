@@ -224,3 +224,27 @@ func TestWritesHaveAGapAndALimit(t *testing.T) {
 		t.Fatalf("after %d comments: %v, want a long wait after 400", len(fake.Comments(n)), err)
 	}
 }
+
+func TestReadme(t *testing.T) {
+	c, fake := client(t)
+	if _, err := c.Readme(t.Context()); !errors.Is(err, github.ErrNotFound) {
+		t.Fatalf("without a README: %v", err)
+	}
+	text := "# Shop\n\nNo \x00 <!-- hidden --> \xff JSON"
+	fake.Readme.Store(&text)
+	html, err := c.Readme(t.Context())
+	if err != nil || !strings.Contains(html, "<h1>Shop</h1>") || strings.ContainsAny(html, "\x00\xff") {
+		t.Fatalf("got %q, %v", html, err)
+	}
+	fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/readme") {
+			w.WriteHeader(403)
+			w.Write([]byte(`{"message": "Resource not accessible by integration"}`))
+			return true
+		}
+		return false
+	})
+	if _, err := c.Readme(t.Context()); !errors.Is(err, github.ErrForbidden) {
+		t.Fatalf("without the permission: %v", err)
+	}
+}

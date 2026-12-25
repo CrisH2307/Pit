@@ -3,6 +3,7 @@ package comment
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +21,8 @@ type View struct {
 	Links       []store.Link // what a pull request names
 	Comparison  store.Comparison
 	Warnings    []store.Warning
-	Drafting    bool // Pit reads this issue. Otherwise its text is older than Pit's first scan.
+	Proposal    *store.Proposal // the rules that an approver asked for, or nil
+	Drafting    bool            // Pit reads this issue. Otherwise its text is older than Pit's first scan.
 }
 
 func load(ctx context.Context, db *store.Store, workItemID int64) (v View, err error) {
@@ -40,6 +42,9 @@ func load(ctx context.Context, db *store.Store, workItemID int64) (v View, err e
 	if v.Comparison, err = db.Comparison(ctx, workItemID); err != nil {
 		return v, err
 	}
+	if v.Proposal, err = db.Proposal(ctx, workItemID); err != nil {
+		return v, err
+	}
 	v.Warnings, err = db.Warnings(ctx, workItemID)
 	return v, err
 }
@@ -57,7 +62,7 @@ func Text(v View) string {
 		}
 	} else {
 		text, next := issue(v)
-		b.WriteString(text + warnings(v) + next)
+		b.WriteString(text + warnings(v) + next + proposal(v))
 	}
 	fmt.Fprintf(&b, "\n\nRevision %d, %s%s", v.Seq, v.State, head)
 	if v.Answer != "" {
@@ -113,6 +118,55 @@ func issue(v View) (text, next string) {
 	}
 	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s", v.Number, block(v.Number, r), note, confidence(r)), fmt.Sprintf("\n\n"+
 		"Next: an approver writes `/pit approve %s` in a new comment, or `/pit approve %s baseline` if this already exists.", r.Code, r.Code)
+}
+
+// proposal shows the rules that the AI found for /pit baseline, until the issue has a list of its own.
+func proposal(v View) string {
+	p, r := v.Proposal, v.Requirement
+	if own, _ := domain.OwnClauses(v.HTML); p == nil || v.State != domain.Open || len(own) > 0 || r != nil && (r.Approved || r.Active) {
+		return ""
+	}
+	switch {
+	case !p.Done && p.Reason == "":
+		return "\n\n**Proposed rules:** Pit is reading the README and the closed issues of approvers."
+	case !p.Done:
+		return fmt.Sprintf("\n\n**Proposed rules:** none yet, because %s. Pit tries again later.", p.Reason)
+	case p.Reason != "":
+		return fmt.Sprintf("\n\n**Proposed rules:** none, because %s. An approver can write `/pit baseline` again.", p.Reason)
+	}
+	list, from := "## Requirements\n\n", ""
+	for i, one := range p.Rules {
+		number := fmt.Sprintf("%d. ", i+1)
+		list += number + escape(one.Text) + "\n"
+		from += wrap(number+one.Source+": ", one.Quote)
+	}
+	return fmt.Sprintf("\n\n**Proposed rules.** The AI found these rules. They can be wrong, and they do not count yet. "+
+		"Copy the good ones with the heading into the text of this issue, and change them if needed. "+
+		"Pit then shows them as a draft, and an approver accepts it with the command that has the word `baseline`.\n\n%s\n\n"+
+		"Where they come from, word for word:\n\n%s\n\nPit read: `%s`. Long texts are cut.",
+		fenced(list), fenced(from), strings.Join(p.Read, "`, `"))
+}
+
+var (
+	startMark = regexp.MustCompile(`^([>#+-]|\d+[.)] )`) // It would start a quote, a heading or a list.
+	special   = regexp.MustCompile(`[\\<*~]|\b_+|_+\b`)
+)
+
+// escape prepares a text for a copy into an issue, so that GitHub shows it there word for word. It is one line,
+// because the start of a second line could have a meaning too. GitHub changes nothing between two backticks.
+func escape(text string) string {
+	parts := strings.Split(text, "`")
+	for i := range parts {
+		if i%2 == 0 || i == len(parts)-1 {
+			parts[i] = special.ReplaceAllStringFunc(parts[i], func(s string) string { return `\` + strings.Join(strings.Split(s, ""), `\`) })
+		}
+	}
+	text = strings.Join(parts, "`")
+	if m := startMark.FindString(text); m != "" {
+		m = strings.TrimSpace(m)
+		text = m[:len(m)-1] + `\` + text[len(m)-1:]
+	}
+	return text
 }
 
 func pull(v View) string {

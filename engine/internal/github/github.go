@@ -28,6 +28,9 @@ import (
 // ErrNotFound means that GitHub does not show the thing. It can be deleted, moved, or hidden from the App.
 var ErrNotFound = errors.New("not found on GitHub")
 
+// ErrForbidden means that the App has no permission for this.
+var ErrForbidden = errors.New("the App has no permission")
+
 var errSignIn = errors.New("GitHub did not accept the App's sign-in")
 
 // Wait means that GitHub cannot answer now. It is not a fault of the request.
@@ -223,7 +226,11 @@ func (c *Client) send(ctx context.Context, auth, method, path string, in, out an
 		}
 		return nil, err
 	}
-	if out != nil {
+	switch out := out.(type) {
+	case nil:
+	case *page:
+		*out = page(clean(strings.ToValidUTF8(string(data), "?")))
+	default:
 		if err := json.Unmarshal(data, out); err != nil {
 			return nil, fmt.Errorf("GitHub sent an answer that Pit cannot read: %w", err)
 		}
@@ -252,8 +259,11 @@ func check(res *http.Response, body []byte) error {
 		return ErrNotFound
 	}
 	err := fmt.Errorf("GitHub answered %s: %s", res.Status, answer.Message)
-	if code == http.StatusUnauthorized {
+	switch code {
+	case http.StatusUnauthorized:
 		return errors.Join(errSignIn, err)
+	case http.StatusForbidden:
+		return errors.Join(ErrForbidden, err)
 	}
 	return err
 }

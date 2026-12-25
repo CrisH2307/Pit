@@ -86,6 +86,8 @@ The first build takes about 5 minutes. The second command checks if your AI mode
 
 Pit answers in about a minute with a comment that shows two commands. Copy the one with `baseline`, for example `/pit approve k7mq2x4d baseline`, and write it as a new comment. The clauses count from then on. Five to ten rules are a good start: what must never be lost, who may see what, and what other people rely on.
 
+If you have an AI, it can propose the first rules. Open an issue, for example "Our rules", and write `/pit baseline` as a comment. Pit reads the README and the closed issues of approvers, and its comment shows up to 20 rules with the sentence that each one comes from. Copy the good ones with the heading into the text of the issue, change them if needed, and approve them as above. The AI can be wrong, so read each rule. See [What goes to the AI](#what-goes-to-the-ai) first.
+
 **7. Try it.** This step needs an AI. Open an issue that breaks one of the rules, for example "Users can delete their account and all data". Pit's comment should show a warning with both sentences.
 
 **Later**
@@ -123,12 +125,14 @@ Pit does not compare pull requests with the clauses yet.
 
 If you set up an AI, Pit sends the title and the text of each such issue to that provider, as people see them on GitHub. An issue with your own list is not sent for a draft, but its clauses are sent for the comparison, together with the clauses of other issues. Pit sends no code, no comments and no names of authors. If the repository is private, Pit sends nothing until you set `private_repositories` to `true` in the policy file. Do this only if the provider does not keep your text and does not train on it. Free providers often do.
 
+When an approver writes `/pit baseline`, Pit also sends the README and the newest closed issues that approvers opened, at most 50. Pit sends no pull requests, no issues of other people, no issues that were closed as not planned or as a duplicate, and no issues whose clauses are active already. It cuts the README after 10,000 characters, each issue after 1,500, and everything together after 20,000. The comment names what Pit read. In a private repository, Pit can read the README only if you give the App the permission **Contents: Read-only**. Without it, Pit uses the issues alone.
+
 ### Policy file
 
 It says who may give commands, and which AI Pit may use. Copy [`policy/example.json`](policy/example.json) to a place outside the tested repository and change it. Pit reads it only at the start and refuses to start if something is wrong.
 
 - `approvers`: GitHub names, without `@`. If one of them renames their account, change the file at once, because another person can then take the old name.
-- `ai`: optional. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out. Pit uses at most a tenth of it per day, and at most half of that for issues that people opened who are not approvers. It sends at most 5 different texts per issue and day. For comparisons, it makes at most 20 calls per issue and day, and at most 3 if the author is not an approver and nobody has approved the current text. `private_repositories` is described above.
+- `ai`: optional. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out. Pit uses at most a tenth of it per day, and at most half of that for issues that people opened who are not approvers. It sends at most 5 different texts per issue and day. For comparisons and `/pit baseline`, it makes at most 20 calls per issue and day. For comparisons, it makes at most 3 if the author is not an approver and nobody has approved the current text. `private_repositories` is described above.
 
 Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`. For a server on your own computer, write `http://host.docker.internal:<port>/v1` if Pit runs in Docker, because `localhost` is then the container of Pit. On Linux, the server must also listen on the address of Docker, usually `172.17.0.1`. Do not let it listen on `0.0.0.0`, because other computers could then use it. Use this name only if Pit runs in Docker.
 
@@ -157,7 +161,7 @@ You can write your own cases in the form of [`cases.json`](engine/cmd/modeltest/
 
 ### Commands
 
-An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve`, `retire` and `dismiss` work now, the others come with later versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
+An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve`, `retire`, `dismiss` and `baseline` work now, the others come with later versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 
 **Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. A merge into another branch activates no clause.
 

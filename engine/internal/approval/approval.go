@@ -15,7 +15,7 @@ import (
 )
 
 // Commands is what an approver can write.
-var Commands = map[string]command.Func{"approve": approve, "retire": retire, "dismiss": dismiss}
+var Commands = map[string]command.Func{"approve": approve, "retire": retire, "dismiss": dismiss, "baseline": baseline}
 
 const (
 	approveForm = "Write `/pit approve <code>` with the code from this comment. Add `baseline` for something that already exists."
@@ -108,6 +108,27 @@ func afterApproval(ctx context.Context, tx pgx.Tx, c command.Call, r *store.Requ
 	}
 	return fmt.Sprintf("%s, but pull request #%d was merged before that, so its clauses did not become active. "+
 		"If the pull request did what they say, write `/pit approve %s baseline`.", done, pr, r.Code), false, nil
+}
+
+// baseline asks for rules that the project already has. Nothing counts because of this.
+func baseline(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+	switch {
+	case c.Now.IsPR:
+		return "Write `/pit baseline` on an issue, not on a pull request.", nil
+	case c.Now.State != domain.Open:
+		return "Write `/pit baseline` on an open issue.", nil
+	case c.Args != "":
+		return "Nothing was done. To get proposed rules, write `/pit baseline` alone. To approve a draft of something that already exists, write `/pit approve <code> baseline`.", nil
+	}
+	r, err := store.CurrentRequirement(ctx, tx, c.WorkItemID)
+	if err != nil {
+		return "", err
+	}
+	if own, _ := domain.OwnClauses(c.Now.HTML); len(own) > 0 || r != nil && (r.Approved || r.Active) {
+		return "This issue has its own requirements already. Open a new issue and write `/pit baseline` there.", nil
+	}
+	return "Pit looks for rules in the README and in closed issues. They appear in this comment in a few minutes.",
+		store.Propose(ctx, tx, c.WorkItemID)
 }
 
 func retire(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {

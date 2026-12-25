@@ -216,6 +216,7 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 		return Change{}, err
 	}
 	it.MergedAt = time.Time{} // Landed stores it.
+	it.Rejected = false       // Nobody needs it later.
 	if err == nil && it.State == domain.Gone {
 		// Keep what the item was. Only its state is new.
 		was := old.item

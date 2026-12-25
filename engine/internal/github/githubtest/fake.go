@@ -69,7 +69,8 @@ type Comment struct {
 // Server holds the state. Its methods are safe for use by many goroutines.
 type Server struct {
 	URL     string
-	Private atomic.Bool // the repository is private
+	Private atomic.Bool            // the repository is private
+	Readme  atomic.Pointer[string] // the Markdown of the README. Nil: there is none
 
 	mu     sync.Mutex
 	now    time.Time
@@ -288,6 +289,19 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 	}))
 	mux.HandleFunc("GET "+repo, s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, map[string]any{"full_name": Repo, "default_branch": DefaultBranch, "private": s.Private.Load()})
+	}))
+	mux.HandleFunc("GET "+repo+"/readme", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		text := s.Readme.Load()
+		if text == nil {
+			answer(w, 404, map[string]any{"message": "Not Found"})
+			return
+		}
+		if r.Header.Get("Accept") != "application/vnd.github.html+json" {
+			answer(w, 200, map[string]any{"content": base64.StdEncoding.EncodeToString([]byte(*text))})
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.github.html; charset=utf-8")
+		fmt.Fprintf(w, `<div id="file" class="md" data-path="README.md"><article class="markdown-body">%s</article></div>`, HTML(*text))
 	}))
 	mux.HandleFunc("GET "+repo+"/issues", s.signedIn(s.listIssues))
 	mux.HandleFunc("GET "+repo+"/pulls", s.signedIn(s.listPulls))
@@ -524,6 +538,9 @@ func issueMap(it *item) map[string]any {
 	}
 	if it.State == domain.Open {
 		m["state"] = "open"
+	}
+	if it.Rejected {
+		m["state_reason"] = "not_planned"
 	}
 	if it.IsPR {
 		pr := map[string]any{"merged_at": nil}

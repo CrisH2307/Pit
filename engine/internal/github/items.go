@@ -26,7 +26,8 @@ type issue struct {
 // fullIssue also has the text as GitHub shows it.
 type fullIssue struct {
 	issue
-	HTML string `json:"body_html"`
+	HTML        string `json:"body_html"`
+	StateReason string `json:"state_reason"`
 }
 
 func (*fullIssue) accept() string { return "application/vnd.github.full+json" }
@@ -115,7 +116,7 @@ func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
 		return domain.Item{}, err
 	}
 	it := i.item()
-	it.HTML = clean(i.HTML)
+	it.HTML, it.Rejected = clean(i.HTML), i.StateReason == "not_planned" || i.StateReason == "duplicate"
 	if it.IsPR {
 		var p pull
 		if _, err := c.do(ctx, http.MethodGet, c.path("/pulls/%d", number), nil, &p); err != nil {
@@ -124,6 +125,19 @@ func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
 		it.Head = p.head()
 	}
 	return it, nil
+}
+
+// page is a text that GitHub sends as HTML and not as JSON.
+type page string
+
+func (*page) accept() string { return "application/vnd.github.html+json" }
+
+// Readme returns the README of the default branch as GitHub shows it. In a private repository, the App needs a
+// permission for it. Otherwise the error is ErrForbidden or ErrNotFound.
+func (c *Client) Readme(ctx context.Context) (string, error) {
+	var html page
+	_, err := c.do(ctx, http.MethodGet, c.path("/readme"), nil, &html)
+	return string(html), err
 }
 
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
