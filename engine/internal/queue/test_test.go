@@ -11,6 +11,7 @@ import (
 	"github.com/CrisH2307/Pit/engine/internal/domain"
 	"github.com/CrisH2307/Pit/engine/internal/github/githubtest"
 	"github.com/CrisH2307/Pit/engine/internal/jobs"
+	"github.com/CrisH2307/Pit/engine/internal/policy"
 	"github.com/CrisH2307/Pit/engine/internal/queue"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
@@ -18,8 +19,8 @@ import (
 // look lets the merge queue do its steps until it only waits, without the time between them. Then it writes the comments.
 func (p *pit) look() {
 	p.Helper()
-	for range 12 {
-		if _, err := p.sql.Exec(p.Context(), `UPDATE jobs SET run_after = now() WHERE state = 'pending' AND kind = 'test'`); err != nil {
+	for range 20 {
+		if _, err := p.sql.Exec(p.Context(), `UPDATE jobs SET run_after = now() WHERE state = 'pending' AND kind IN ('test', 'clean')`); err != nil {
 			p.Fatal(err)
 		}
 		if worked, err := p.tests.Once(p.Context()); err != nil {
@@ -137,18 +138,6 @@ func TestResults(t *testing.T) {
 			p.older(6)
 		}, "error", "`ci.yml` did not start. Does it run on each push, and do its branches contain `pit/**`?"},
 		{"too slow", func() { p.older(59); p.look(); p.older(2) }, "error", "`ci.yml` was not finished after 60 minutes"},
-		{"GitHub is down", func() {
-			p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
-				if strings.HasSuffix(r.URL.Path, "/actions/runs") {
-					w.WriteHeader(502)
-					return true
-				}
-				return false
-			})
-			p.look()
-			p.shows(p.last(), in)
-			p.older(61)
-		}, "error", "GitHub did not tell Pit how the workflows ended"},
 		{"runs are secret", func() {
 			p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
 				if strings.HasSuffix(r.URL.Path, "/actions/runs") {
@@ -312,7 +301,7 @@ func TestTheQueueIsTurnedOff(t *testing.T) {
 	pr := p.queued()
 	p.look()
 	on := p.tests
-	p.tests = &jobs.Runner{Store: p.db, Log: slog.New(slog.DiscardHandler), Handlers: map[store.Kind]jobs.Handler{store.RunTest: queue.Test(p.gh, p.db, nil)}}
+	p.tests = &jobs.Runner{Store: p.db, Log: slog.New(slog.DiscardHandler), Handlers: map[store.Kind]jobs.Handler{store.RunTest: queue.Test(p.gh, p.db, nil), store.CleanUp: queue.Clean(p.gh, p.db)}}
 	p.look()
 	if got := p.branches(); len(got) > 0 {
 		t.Fatalf("branches are left: %q", got)
@@ -410,6 +399,131 @@ func TestALongOutage(t *testing.T) {
 	p.fake.Fault(nil)
 	p.look()
 	p.shows(pr, in, "The workflows test")
+
+	// Pit was off for longer than the time limit. The first answers after that are missing too.
+	p.finish("success")
+	p.older(300)
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/actions/runs") {
+			w.WriteHeader(502)
+			return true
+		}
+		return false
+	})
+	p.look()
+	p.shows(pr, in, "The workflows test")
+	p.fake.Fault(nil)
+	p.look()
+	p.shows(pr, "passed all workflows")
+}
+
+// GitHub never lets Pit delete the branches. This must not use up Pit's writes or hold up the queue.
+func TestBranchesThatStay(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	one := p.queued()
+	p.look()
+	deletes := 0
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "DELETE" || !strings.Contains(r.URL.Path, "/heads/pit/") {
+			return false
+		}
+		deletes++
+		w.WriteHeader(403)
+		return true
+	})
+	p.finish("failure")
+	for range 10 { // without the wait only for the tests
+		if _, err := p.sql.Exec(t.Context(), `UPDATE jobs SET run_after = now() WHERE state = 'pending' AND kind = 'test'`); err != nil {
+			t.Fatal(err)
+		}
+		for worked := true; worked; {
+			var err error
+			if worked, err = p.tests.Once(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	p.work()
+	p.shows(one, out)
+	if deletes != 1 {
+		t.Fatalf("%d requests to delete", deletes)
+	}
+	two := p.queued()
+	if _, err := p.tests.Once(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.one(`SELECT count(*)::text FROM candidates WHERE ended_at IS NULL`); got != "1" {
+		t.Fatalf("%s open tests", got)
+	}
+	p.fake.Fault(nil)
+	p.look()
+	p.shows(two, "The workflows test")
+	if got := p.branches(); len(got) != 1 || !strings.HasPrefix(got[0], "pit/3-") {
+		t.Fatalf("branches = %q", got)
+	}
+}
+
+// After a pass, the owner adds a workflow. The old result does not count.
+func TestThePolicyNamesMoreWorkflows(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.look()
+	p.finish("success")
+	p.look()
+	p.shows(pr, "passed all workflows")
+	p.fake.SetWorkflows("ci.yml", "e2e.yml")
+	rules := &policy.Queue{Workflows: []string{"ci.yml", "e2e.yml"}, TimeoutMinutes: new(60)}
+	p.tests.Handlers[store.RunTest] = queue.Test(p.gh, p.db, rules)
+	p.look()
+	p.shows(pr, in, "The workflows test")
+	p.finish("success")
+	p.look()
+	p.shows(pr, "passed all workflows")
+	if got := p.results(); got != "dropped," {
+		t.Fatalf("results = %q", got)
+	}
+}
+
+// The status 409 is a text conflict only as the answer to a merge.
+func TestAnotherConflict(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	count := 0
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "POST" || !strings.HasSuffix(r.URL.Path, "/git/commits") {
+			return false
+		}
+		if count++; count > 1 {
+			return false
+		}
+		w.WriteHeader(409)
+		return true
+	})
+	p.look()
+	p.shows(pr, in, "The workflows test")
+}
+
+// Pit loses its permission in the middle of a test.
+func TestTheTargetBranchIsSecret(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.look()
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/git/ref/heads/"+githubtest.DefaultBranch) {
+			return false
+		}
+		w.WriteHeader(403)
+		return true
+	})
+	p.look()
+	p.shows(pr, out, "GitHub did not let Pit read the target branch.")
+	if got := p.branches(); len(got) > 0 {
+		t.Fatalf("branches are left: %q", got)
+	}
 }
 
 // A request is lost, or its answer. Pit must find out what happened, and make no second test branch.

@@ -30,6 +30,7 @@ func TestJudge(t *testing.T) {
 		"a broken file":                    {[]github.Run{good, run("b.yml", "startup_failure", 1)}, 0, "fail"},
 		"failed at the second try too":     {[]github.Run{good, run("b.yml", "failure", 2)}, 0, "fail"},
 		"passed at the second try":         {[]github.Run{good, run("b.yml", "success", 2)}, 0, "flaky"},
+		"cancelled at the second try":      {[]github.Run{good, run("b.yml", "cancelled", 2)}, 0, "flaky"},
 		"a second try is open":             {[]github.Run{good, run("b.yml", "", 2)}, 0, "open"},
 		"cancelled":                        {[]github.Run{good, run("b.yml", "cancelled", 1)}, 0, "again"},
 		"skipped is no success":            {[]github.Run{good, run("b.yml", "skipped", 1)}, 0, "again"},

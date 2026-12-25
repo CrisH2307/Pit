@@ -268,7 +268,7 @@ func check(res *http.Response, body []byte) error {
 	case http.StatusForbidden:
 		return errors.Join(ErrForbidden, err)
 	case http.StatusConflict:
-		return errors.Join(ErrConflict, err)
+		return errors.Join(errConflictAnswer, err)
 	}
 	return err
 }

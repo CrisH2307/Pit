@@ -36,6 +36,11 @@ func judge(runs []github.Run, workflows []string, age, timeout time.Duration) ve
 				continue
 			}
 			found = true
+			if r.Attempt != 1 && r.Result != "" && r.Result != "success" && r.Result != "failure" {
+				// Its first attempt can have failed, so this is no reason for another test.
+				first(&flaky, verdict{Result: store.Flaky, URL: r.URL, Reason: fmt.Sprintf("somebody started `%s` again, and it did not pass", w)})
+				continue
+			}
 			switch r.Result {
 			case "":
 				first(&open, verdict{Result: store.Error, URL: r.URL, Reason: fmt.Sprintf("`%s` was not finished after %d minutes", w, int(timeout.Minutes()))})

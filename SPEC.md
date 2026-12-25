@@ -97,7 +97,7 @@ If an event arrives while a refresh is running, the refresh must run again. Use 
 
 Do not use the pull request merge endpoint. It can check the PR head but not the base, so it could create a combination nobody tested.
 
-1. Let GitHub merge the PR with a copy of `main` on a temporary branch `pit-tmp/<random>`. Make a merge commit of the same files with `main` and the PR as its parents, and put it on a new branch `pit/<number>-<random>`. This starts the workflows of the project. The names of both branches are saved before they exist, so Pit can always delete them, and it deletes no other branch.
+1. Let GitHub merge the PR with a copy of `main` on a temporary branch `pit-tmp/<random>`. Make a merge commit of the same files with `main` and the PR as its parents, and put it on a new branch `pit/<number>-<random>`. This starts the workflows of the project. The names of both branches are saved before they exist, so Pit can always delete them, and it deletes no other branch. If GitHub refuses to delete one, Pit tries again after six hours.
 2. Every 15 seconds, read the runs of that exact SHA on that branch. For each workflow in the policy file, at least one run must exist, and all must succeed at their first attempt.
 3. Fetch `main`, PR heads, PR states and requirement text again.
 4. In one transaction: lock the repository row, recheck all inputs, check that no member has an open early warning or an unfinished comparison that nobody acknowledged, insert a `land_intent`.
@@ -249,7 +249,7 @@ Never escalate on the model's own confidence. The dangerous error is a cheap mod
 | `main` is broken | Base fails its own checks | Pause the queue, notify, blame nobody. An approver can queue one repair PR alone, and it lands only if its own full suite passes |
 | The PR broke it | Fails alone on a healthy base | Handover note |
 | Two PRs clash | Pass alone, fail together | Hold both, notify |
-| Flaky test | Passes only after somebody started the run again | Block landing, mark `flaky` |
+| Flaky test | Somebody started the run again, and it did not fail | Block landing, mark `flaky` |
 | Runner or network | A run was cancelled or has no clear result | Test once more with a new commit. Then take the PR out, blame nobody |
 | No run after 5 minutes, or not finished in time | The clock of the database | Take the PR out and say what to check |
 | GitHub refuses a step three times | An answer like 403, not an outage | Take the PR out and name the missing permission |
@@ -324,7 +324,7 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `queue_codes`, `queue_entries` | code and the facts that it stands for. Who queued a PR and why, when it left, and the result |
 | `warnings` | both clause revisions, quotes, state, resolved by, reason |
 | `notifications` | event ID, channel, state, attempts, sent time |
-| `candidates` | queue entry, base SHA, head SHA, names of both branches, merge SHA, times of the start and the pass, result, reason, run that decided, if the branches are gone. For batches later: members and their order |
+| `candidates` | queue entry, base SHA, head SHA, required workflows, names of both branches, merge SHA, times of the start and the pass, result, reason, run that decided, if the branches are gone. For batches later: members and their order |
 | `land_intents` | candidate, target SHA, state |
 | `commands` | comment ID (unique), text as first read, actor, if it was edited, result |
 | `decisions` | actor, action, reason, evidence IDs, time |
@@ -352,7 +352,7 @@ Next: a maintainer decides whether invoices survive deletion
 
 Also publish a check run on the head SHA.
 
-**The queue.** With `queue` in the policy file, the comment on a PR shows everything at once that keeps it out of the queue. If nothing does, it shows `/pit queue <code>`. If an approver must accept something first, it shows the list and `/pit ack <code> <reason>`, which also queues the PR. This list has: no requirement, a comparison that failed, an AI answer that was not completely usable, a protected file, more files than GitHub lists, and tests of the same commit that failed before. A file is protected if it is in `.github/` or if the policy file names it. Its old name counts too after a move.
+**The queue.** With `queue` in the policy file, the comment on a PR shows everything at once that keeps it out of the queue. If nothing does, it shows `/pit queue <code>`. If an approver must accept something first, it shows the list and `/pit ack <code> <reason>`, which also queues the PR. This list has: no requirement, a comparison that failed, an AI answer that was not completely usable, a protected file, more files than GitHub lists, and tests of the same commit that failed before or passed only at a second try. A file is protected if it is in `.github/` or if the policy file names it. Its old name counts too after a move.
 
 The code is random and stands for exactly one commit, base branch, set of requirement revisions and list. Without a code, an author could push a commit between the look of the approver and the command. If one of these changes or a warning opens, the PR leaves the queue. A shorter list or a comparison that is still running does not take it out, but Pit does not land it before the comparison ends.
 

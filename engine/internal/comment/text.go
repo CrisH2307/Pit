@@ -225,20 +225,20 @@ func queued(s *queue.State) string {
 		return "\n\n**In the merge queue** since " + s.Since.UTC().Format("2006-01-02 15:04") + " UTC. " + progress(s) +
 			" A new commit, another target branch or a change of its requirements takes it out. An approver can write `/pit hold <reason>`."
 	}
-	text := "\n\n**Merge queue:** "
+	text, an := "\n\n**Merge queue:** ", "an"
 	if why := left(s); why != "" {
-		text = "\n\n**Out of the merge queue**, because " + why + " "
+		text, an = "\n\n**Out of the merge queue**, because "+why+" ", "An"
 	}
 	switch {
 	case len(s.Missing) > 0:
-		return text + "not possible yet.\n\n" + lines(append(slices.Clone(s.Missing), s.Waiting...))
+		return text + "Pit cannot queue it yet.\n\n" + lines(append(slices.Clone(s.Missing), s.Waiting...))
 	case len(s.Waiting) > 0:
 		return text + "Pit is not ready.\n\n" + lines(s.Waiting)
 	case len(s.Accept) > 0:
-		return text + "an approver must accept this:\n\n" + lines(s.Accept) +
+		return text + an + " approver must accept this:\n\n" + lines(s.Accept) +
 			fmt.Sprintf("\n\nNext: the approver writes `/pit ack %s <reason>`, which also puts this commit into the queue.", s.Code)
 	}
-	return text + fmt.Sprintf("an approver writes `/pit queue %s` to queue this commit.", s.Code)
+	return text + fmt.Sprintf("%s approver writes `/pit queue %s` to queue this commit.", an, s.Code)
 }
 
 // progress says what happens with a pull request that is in the queue.
@@ -257,8 +257,8 @@ func progress(s *queue.State) string {
 	}
 }
 
-// left says why the pull request is not in the queue any more. If an approver took it out, the answer to the command
-// says it.
+// left says why the pull request is not in the queue any more. If an approver took it out with a command, the
+// answer to that command says it, so this is empty.
 func left(s *queue.State) string {
 	why := ""
 	switch s.Left {

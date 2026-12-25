@@ -166,7 +166,7 @@ type Entry struct {
 	ID     int64
 	Facts  string // what the approver accepted
 	At     time.Time
-	Result string // Empty: it is in the queue. Or a result of its last test, or one of the two below.
+	Result string // Empty: it is in the queue. Or a result of its last test, or EntryChanged or EntryHeld.
 
 	Reason string // why Pit ended it, or empty
 	URL    string // the run that decided in its newest test, or empty

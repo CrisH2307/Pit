@@ -142,10 +142,10 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 		},
 	}
 	parts.Go(func() { drafts.Run(ctx) })
-	// The tests have their own runner too. A step can take many requests, and there must be only one test at a time.
+	// The tests have their own runner too. A step can take many requests. With one runner, no two steps run at once.
 	tests := &jobs.Runner{
 		Store: db, Log: log, Idle: time.Second,
-		Handlers: map[store.Kind]jobs.Handler{store.RunTest: queue.Test(gh, db, rules.Queue)},
+		Handlers: map[store.Kind]jobs.Handler{store.RunTest: queue.Test(gh, db, rules.Queue), store.CleanUp: queue.Clean(gh, db)},
 	}
 	parts.Go(func() { tests.Run(ctx) })
 	if secret := getenv("PIT_WEBHOOK_SECRET"); secret != "" {

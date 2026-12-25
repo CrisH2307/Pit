@@ -18,22 +18,23 @@ type Test struct {
 	EntryID    int64
 	BaseSHA    string
 	HeadSHA    string
+	Workflows  []string      // the files that must pass
 	Temporary  string        // the branch on which GitHub merges
 	Branch     string        // the branch on which the workflows run
 	MergeSHA   string        // Empty: not made yet.
-	Started    bool          // The workflows can run.
+	Started    bool          // The test branch is there, so the workflows can run.
 	Age        time.Duration // since the start, on the clock of the database
 	Passed     bool
 }
 
 const selectTest = `
-	SELECT c.id, e.work_item_id, entry_id, base_sha, head_sha, temporary, branch, merge_sha, started_at IS NOT NULL,
+	SELECT c.id, e.work_item_id, entry_id, base_sha, head_sha, workflows, temporary, branch, merge_sha, started_at IS NOT NULL,
 		coalesce(extract(epoch FROM now() - started_at), 0)::float8, passed_at IS NOT NULL
 	FROM candidates c JOIN queue_entries e ON e.id = entry_id `
 
 func scanTest(row pgx.CollectableRow) (t Test, err error) {
 	var seconds float64
-	err = row.Scan(&t.ID, &t.WorkItemID, &t.EntryID, &t.BaseSHA, &t.HeadSHA, &t.Temporary, &t.Branch, &t.MergeSHA, &t.Started, &seconds, &t.Passed)
+	err = row.Scan(&t.ID, &t.WorkItemID, &t.EntryID, &t.BaseSHA, &t.HeadSHA, &t.Workflows, &t.Temporary, &t.Branch, &t.MergeSHA, &t.Started, &seconds, &t.Passed)
 	t.Age = time.Duration(seconds * float64(time.Second))
 	return t, err
 }
@@ -56,12 +57,12 @@ func OpenTest(ctx context.Context, q querier, workItemID int64) (*Test, error) {
 }
 
 // StartTest saves a new test with names for its branches. Nobody can guess them, so nobody can take them before.
-func StartTest(ctx context.Context, tx pgx.Tx, e Queued, number int, base, head string) error {
+func StartTest(ctx context.Context, tx pgx.Tx, e Queued, number int, base, head string, workflows []string) error {
 	id := strings.ToLower(rand.Text())
 	_, err := tx.Exec(ctx, `
-		INSERT INTO candidates (repo_id, entry_id, base_sha, head_sha, temporary, branch)
-		SELECT repo_id, $2, $3, $4, $5, $6 FROM work_items WHERE id = $1`,
-		e.WorkItemID, e.EntryID, base, head, "pit-tmp/"+id, fmt.Sprintf("pit/%d-%s", number, id[:12]))
+		INSERT INTO candidates (repo_id, entry_id, base_sha, head_sha, temporary, branch, workflows)
+		SELECT repo_id, $2, $3, $4, $5, $6, $7 FROM work_items WHERE id = $1`,
+		e.WorkItemID, e.EntryID, base, head, "pit-tmp/"+id, fmt.Sprintf("pit/%d-%s", number, id[:12]), workflows)
 	if err != nil {
 		return fmt.Errorf("save a new test: %w", err)
 	}
@@ -95,14 +96,14 @@ const (
 	Error    = "error" // Nobody knows if the content is good.
 )
 
-// EndTest saves the result. The reason holds only words of Pit.
-func EndTest(ctx context.Context, tx pgx.Tx, id int64, result, reason, url string) error {
+// EndTest saves the result and asks for the end of the branches. The reason holds only words of Pit.
+func EndTest(ctx context.Context, tx pgx.Tx, t *Test, result, reason, url string) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE candidates SET ended_at = now(), result = $2, reason = $3, url = $4 WHERE id = $1 AND ended_at IS NULL`,
-		id, result, reason, url); err != nil {
-		return fmt.Errorf("end test %d: %w", id, err)
+		t.ID, result, reason, url); err != nil {
+		return fmt.Errorf("end test %d: %w", t.ID, err)
 	}
-	return nil
+	return Request(ctx, tx, t.WorkItemID, CleanUp)
 }
 
 // Errors counts the tests of an entry that ended with an error.
@@ -111,10 +112,10 @@ func Errors(ctx context.Context, tx pgx.Tx, entryID int64) (n int, err error) {
 	return n, err
 }
 
-// Uncleaned returns the newest tests of the repository of an item that are over but can still have branches.
+// Uncleaned returns the tests of a pull request that are over but can still have branches.
 func (s *Store) Uncleaned(ctx context.Context, workItemID int64) ([]Test, error) {
 	rows, err := s.pool.Query(ctx, selectTest+`
-		WHERE c.ended_at IS NOT NULL AND NOT cleaned AND c.repo_id = (SELECT repo_id FROM work_items WHERE id = $1) ORDER BY c.id DESC LIMIT 3`, workItemID)
+		WHERE c.ended_at IS NOT NULL AND NOT cleaned AND e.work_item_id = $1 ORDER BY c.id`, workItemID)
 	if err != nil {
 		return nil, err
 	}
@@ -122,8 +123,8 @@ func (s *Store) Uncleaned(ctx context.Context, workItemID int64) ([]Test, error)
 }
 
 // Cleaned saves that the branches of a test are gone.
-func Cleaned(ctx context.Context, tx pgx.Tx, id int64) error {
-	_, err := tx.Exec(ctx, `UPDATE candidates SET cleaned = true WHERE id = $1`, id)
+func (s *Store) Cleaned(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE candidates SET cleaned = true WHERE id = $1`, id)
 	return err
 }
 
@@ -145,9 +146,13 @@ func Queue(ctx context.Context, tx pgx.Tx, workItemID int64) ([]Queued, error) {
 // engine.
 func (s *Store) ContinueQueue(ctx context.Context) error {
 	return s.Locked(ctx, func(tx pgx.Tx) error {
-		test := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, RunTest) }
-		return forEach(ctx, tx, test, `
-			SELECT DISTINCT work_item_id FROM queue_entries e
-			WHERE ended_at IS NULL OR EXISTS (SELECT FROM candidates WHERE entry_id = e.id AND NOT cleaned)`)
+		request := func(kind Kind) func(context.Context, pgx.Tx, int64) error {
+			return func(ctx context.Context, tx pgx.Tx, id int64) error { return RequestLater(ctx, tx, id, kind, 0) }
+		}
+		if err := forEach(ctx, tx, request(RunTest), `SELECT work_item_id FROM queue_entries WHERE ended_at IS NULL`); err != nil {
+			return err
+		}
+		return forEach(ctx, tx, request(CleanUp), `
+			SELECT work_item_id FROM candidates c JOIN queue_entries e ON e.id = entry_id WHERE c.ended_at IS NOT NULL AND NOT cleaned`)
 	})
 }

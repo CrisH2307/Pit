@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,7 +28,7 @@ type Git interface {
 
 const (
 	testEvery  = 15 * time.Second // between two looks at the runs
-	cleanAgain = 10 * time.Minute // until the next try to delete a branch
+	cleanAgain = 6 * time.Hour    // until the next try to delete a branch
 	maxMakes   = 3                // how often GitHub may refuse one step before a test ends
 )
 
@@ -42,10 +43,6 @@ type result = func(pgx.Tx) error
 // There must be only one runner for it.
 func Test(gh Git, db *store.Store, q *policy.Queue) jobs.Handler {
 	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
-		dirty, err := clean(ctx, gh, db, j.WorkItemID)
-		if err != nil {
-			return nil, err
-		}
 		n, err := turn(ctx, db, j.WorkItemID, q)
 		if err != nil {
 			return nil, err
@@ -60,8 +57,6 @@ func Test(gh Git, db *store.Store, q *policy.Queue) jobs.Handler {
 		}
 		nothing := func(pgx.Tx) error { return nil }
 		switch {
-		case n.workItemID == 0 && dirty:
-			return again(cleanAgain, nothing)
 		case n.workItemID == 0:
 			return nothing, nil
 		case n.workItemID != j.WorkItemID:
@@ -74,7 +69,7 @@ func Test(gh Git, db *store.Store, q *policy.Queue) jobs.Handler {
 			v := verdict{Result: store.Error, Reason: "GitHub did not let Pit read the target branch. " + needContents}
 			switch {
 			case !refused(ctx, j, err):
-				return nil, fmt.Errorf("read the target branch: %w", err)
+				return nil, slow(ctx, fmt.Errorf("read the target branch: %w", err))
 			case n.test != nil:
 				return again(0, end(ctx, n.test, v))
 			}
@@ -86,34 +81,57 @@ func Test(gh Git, db *store.Store, q *policy.Queue) jobs.Handler {
 		if n.test.BaseSHA != base {
 			return again(0, end(ctx, n.test, verdict{Result: store.Dropped, Reason: "The target branch moved."}))
 		}
+		if !slices.Equal(n.test.Workflows, q.Workflows) {
+			return again(0, end(ctx, n.test, verdict{Result: store.Dropped, Reason: "The policy file names other workflows now."}))
+		}
 		save, wait, err := step(ctx, gh, j, n, q)
 		if err != nil {
-			return nil, err
+			return nil, slow(ctx, err)
 		}
 		return again(wait, save)
 	}
 }
 
-// clean deletes the branches of tests that are over. A branch that GitHub does not want to delete stops nothing.
-func clean(ctx context.Context, gh Git, db *store.Store, workItemID int64) (dirty bool, err error) {
-	old, err := db.Uncleaned(ctx, workItemID)
-	if err != nil {
-		return false, err
-	}
-	for _, t := range old {
-		err := errors.Join(gh.DeleteBranch(ctx, t.Temporary), gh.DeleteBranch(ctx, t.Branch))
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
+// Clean deletes the branches of the tests of a pull request that are over. If GitHub does not want that, Pit tries it
+// again much later, because each try counts as a write.
+func Clean(gh Git, db *store.Store) jobs.Handler {
+	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
+		old, err := db.Uncleaned(ctx, j.WorkItemID)
 		if err != nil {
-			dirty = true
-			continue
+			return nil, err
 		}
-		if err := db.Locked(ctx, func(tx pgx.Tx) error { return store.Cleaned(ctx, tx, t.ID) }); err != nil {
-			return false, err
+		left := false
+		for _, t := range old {
+			err := gh.DeleteBranch(ctx, t.Temporary)
+			if err == nil {
+				err = gh.DeleteBranch(ctx, t.Branch)
+			}
+			if later := (*github.Wait)(nil); ctx.Err() != nil || errors.As(err, &later) {
+				return nil, slow(ctx, err)
+			}
+			if err != nil {
+				left = true
+				continue
+			}
+			if err := db.Cleaned(ctx, t.ID); err != nil {
+				return nil, err
+			}
 		}
+		return func(tx pgx.Tx) error {
+			if !left {
+				return nil
+			}
+			return store.Repeat(ctx, tx, j, cleanAgain)
+		}, nil
 	}
-	return dirty, nil
+}
+
+// slow turns the end of the time for a job into a wait. Otherwise a network that hangs counts as a failure.
+func slow(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &github.Wait{For: time.Minute, Reason: "GitHub was too slow"}
+	}
+	return err
 }
 
 // now says whose turn it is.
@@ -144,10 +162,6 @@ func turn(ctx context.Context, db *store.Store, workItemID int64, q *policy.Queu
 				return nil
 			}
 			if err := end(ctx, t, verdict{Result: store.Dropped, Reason: "The pull request left the queue."})(tx); err != nil {
-				return err
-			}
-			// This makes sure that somebody deletes the branches.
-			if err := store.Request(ctx, tx, t.WorkItemID, store.RunTest); err != nil {
 				return err
 			}
 		}
@@ -185,7 +199,7 @@ func begin(ctx context.Context, tx pgx.Tx, workItemID int64, base string, q *pol
 	if err != nil || s == nil || s.entry == 0 || len(s.Waiting) > 0 {
 		return err
 	}
-	if err := store.StartTest(ctx, tx, store.Queued{EntryID: s.entry, WorkItemID: workItemID}, s.Item.Number, base, s.Item.HeadSHA); err != nil {
+	if err := store.StartTest(ctx, tx, store.Queued{EntryID: s.entry, WorkItemID: workItemID}, s.Item.Number, base, s.Item.HeadSHA, q.Workflows); err != nil {
 		return err
 	}
 	return store.Request(ctx, tx, workItemID, store.Comment)
@@ -245,11 +259,7 @@ func step(ctx context.Context, gh Git, j *store.Job, n now, q *policy.Queue) (sa
 	timeout := time.Duration(*q.TimeoutMinutes) * time.Minute
 	runs, err := gh.Runs(ctx, t.Branch, t.MergeSHA)
 	if err != nil {
-		const reason = "GitHub did not tell Pit how the workflows ended. Does the App have the permission Actions: Read-only?"
-		if ctx.Err() == nil && t.Age >= timeout {
-			return end(ctx, t, verdict{Result: store.Error, Reason: reason}), 0, nil
-		}
-		return giveUp(err, reason)
+		return giveUp(err, "GitHub did not tell Pit how the workflows ended. Does the App have the permission Actions: Read-only?")
 	}
 	v := judge(runs, q.Workflows, t.Age, timeout)
 	switch {
@@ -283,7 +293,7 @@ func end(ctx context.Context, t *store.Test, v verdict) result {
 		if err != nil {
 			return err
 		}
-		if err := store.EndTest(ctx, tx, t.ID, v.Result, v.Reason, v.URL); err != nil {
+		if err := store.EndTest(ctx, tx, t, v.Result, v.Reason, v.URL); err != nil {
 			return err
 		}
 		if v.Result != store.Dropped && !(v.Again && before == 0) {

@@ -1,6 +1,6 @@
 ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check;
 ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check
-    CHECK (kind IN ('refresh', 'comment', 'check', 'command', 'draft', 'compare', 'propose', 'files', 'test'));
+    CHECK (kind IN ('refresh', 'comment', 'check', 'command', 'draft', 'compare', 'propose', 'files', 'test', 'clean'));
 
 ALTER TABLE queue_entries DROP CONSTRAINT queue_entries_result_check;
 ALTER TABLE queue_entries ADD CONSTRAINT queue_entries_result_check
@@ -14,6 +14,7 @@ CREATE TABLE candidates (
     entry_id    bigint NOT NULL REFERENCES queue_entries,
     base_sha    text NOT NULL,            -- the target branch
     head_sha    text NOT NULL,            -- the pull request
+    workflows   text[] NOT NULL,          -- the files that must pass, as the policy file said at the start
     temporary   text NOT NULL UNIQUE,     -- the branch on which GitHub merges
     branch      text NOT NULL UNIQUE,     -- the branch on which the workflows run
     merge_sha   text NOT NULL DEFAULT '', -- empty: not made yet

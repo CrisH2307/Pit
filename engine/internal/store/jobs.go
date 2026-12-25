@@ -26,6 +26,7 @@ const (
 
 	ReadFiles Kind = "files" // read which files a pull request changes, for the queue
 	RunTest   Kind = "test"  // test a pull request that is in the queue
+	CleanUp   Kind = "clean" // delete the branches of old tests of a pull request
 )
 
 // Lease is how long a worker owns a job. After that, another worker may take it.

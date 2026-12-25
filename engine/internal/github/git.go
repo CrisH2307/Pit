@@ -13,6 +13,9 @@ import (
 // ErrConflict means that the two sides change the same lines.
 var ErrConflict = errors.New("a text conflict")
 
+// errConflictAnswer is the status 409. It is a text conflict only as the answer to a merge.
+var errConflictAnswer = errors.New("conflict")
+
 // ErrNothingNew means that the base has all commits already.
 var ErrNothingNew = errors.New("there is nothing to merge")
 
@@ -76,7 +79,7 @@ func (c *Client) Merge(ctx context.Context, temporary, base, head, message strin
 	var merged struct{ Commit gitCommit }
 	in := map[string]string{"base": temporary, "head": head, "commit_message": noRun}
 	switch err := c.write(ctx, http.MethodPost, c.path("/merges"), in, &merged); {
-	case errors.Is(err, ErrConflict):
+	case errors.Is(err, errConflictAnswer):
 		return "", ErrConflict
 	case err != nil:
 		return "", fmt.Errorf("merge: %w", err)
