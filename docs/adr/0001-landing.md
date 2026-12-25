@@ -36,7 +36,7 @@ GitHub's documentation allows an App to bypass a ruleset, but it does not mentio
    - `main` is the candidate, or already contains it: finish the landing.
    - `main` moved forward from the candidate's base: build a new candidate.
    - `main` no longer contains that base: pause the queue and ask a maintainer, as section 3.3 says.
-   - `main` did not move after a refusal: pause and report. A rule or a permission refused the update, and a new candidate would only repeat it.
+   - `main` did not move after a refusal: wait a few seconds and retry the same SHA, at most five times. Then pause and report, because a rule or a permission refuses the update. `docs/adr/0002-test-on-a-branch.md` says why one refusal is not enough.
    - `main` did not move after a lost answer: retry the same SHA.
 2. Merged PRs were seen as merged within 6 seconds. Mark a PR `partly_landed` only if it is still open and its head differs from the tested head. If the head is the same, keep polling for a limited time, then report an error.
 3. The `partly_landed` state is needed. GitHub left such a PR open for the 2 minutes we watched. This was one test, with an empty newer commit pushed before the landing.
