@@ -316,6 +316,8 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `analyses` | one row per AI call: item, model and its settings, prompt version, input hash, state, reserved and real cost, model that answered, output or reason. It is also the cache and the budget |
 | `proposals` | issue, texts that Pit read, proposed rules with sources and quotes, or the reason why there are none, time |
 | `scores`, `pair_findings` | input hash, output, reasons |
+| `pulls` | commit, base branch, names of the changed files, if the list is complete, if it comes from a fork |
+| `queue_codes`, `queue_entries` | code and the facts that it stands for. Who queued a PR and why, when it left, and the result |
 | `warnings` | both clause revisions, quotes, state, resolved by, reason |
 | `notifications` | event ID, channel, state, attempts, sent time |
 | `candidates`, `candidate_members` | base SHA, order, head SHAs, prefix SHAs, result |

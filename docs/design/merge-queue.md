@@ -32,19 +32,21 @@ One new GitHub permission: read the runs of GitHub Actions (`actions: read`). Th
 
 ## Entering the queue
 
-`/pit queue` works only for approvers. It is the approval to merge **this commit**, and Pit does not look at GitHub's own reviews. After a new commit, another target branch, another `Requirement:` line or a changed text of a requirement, the pull request leaves the queue and needs a new command. Otherwise the author could add code after the approval.
+`/pit queue <code>` works only for approvers. The comment shows the command. The code is new since the approval of this plan: without it, an author could push a commit in the moment between the look of the approver and the command. It is the approval to merge **this commit**, and Pit does not look at GitHub's own reviews. After a new commit, another target branch, another `Requirement:` line or a changed text of a requirement, the pull request leaves the queue and needs a new command. Otherwise the author could add code after the approval.
 
 Pit refuses the command, and lists everything that is missing at once, if:
 
 - the pull request is closed, a draft, comes from a fork, or goes to another branch than the target branch
-- it has a text conflict with `main`
 - a linked requirement is not approved, or its text changed after the approval
+- a requirement is retired, or its issue is closed. Pit does not compare closed issues
 - a warning about one of its requirements is open
 
-These need `/pit ack <code> <reason>`:
+Pit finds a text conflict with `main` only when it makes the merge commit, because GitHub does not always know it earlier. The pull request then leaves the queue.
+
+These need `/pit ack <code> <reason>`, which also queues the pull request:
 
 - it has no requirement (choice C)
-- a comparison is missing or was not possible
+- a comparison was not possible, or a part of the AI's answer was not usable. While a comparison still runs, Pit waits for it
 - it changes a protected file (choice B). A file that moved away counts too, and so does a list of files that is too long for GitHub to give completely
 - an earlier run of the same content failed
 
@@ -123,9 +125,9 @@ For this, you give the test App one more permission (Actions, read) and accept i
 | # | What | Checks |
 |---|---|---|
 | 1 | The test on `pit-spike` and its record | The five points above |
-| 2 | `queue`, `ack`, `hold`, `resume` and the comment. The policy file | AC11, AC17, AC18 |
+| 2 | `queue`, `ack`, `hold` and the comment. The policy file | AC11, AC17, AC18 |
 | 3 | Making the commit and reading the runs | A pretended GitHub that is slow, wrong or silent |
-| 4 | Landing, a stop at every step, `main` broken | AC4, AC5, AC6, AC31, AC35, AC37, AC24 |
+| 4 | Landing, a stop at every step, `main` broken, `resume` | AC4, AC5, AC6, AC31, AC35, AC37, AC24 |
 | 5 | The order: your function, with my tests | Tests with equal, old and important entries |
 | 6 | 1,000 random runs of the whole queue. Every commit on `main` must have passed | AC7 |
 | 7 | The guide: the two rules as files to import, `pit/**`, safe workflows | A friend lands a real pull request |
