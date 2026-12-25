@@ -101,12 +101,14 @@ After the landing, GitHub runs the workflows once more on `main`, for the same c
 
 ## The order (you write this)
 
-One pull request at a time. The most important one goes first, each day of waiting counts as one point, and the earlier one wins if two are equal. I write the function without its body, and its tests:
+One pull request at a time. The most important one goes first, each full day of waiting counts as one point, and the earlier one wins if two are equal. I write the function without its body, and its tests:
 
 ```go
 // Next returns the entry to test now, or false if the queue is empty.
 func Next(waiting []Entry, now time.Time) (Entry, bool)
 ```
+
+The function is in `engine/internal/domain/order.go` and its tests are in `order_test.go`. The tests are switched off with `t.Skip` until you write it. An importance that nobody set counts as 3. Two entries with the same time are decided by the lower ID, and a time in the future counts as no waiting. Nobody can set the importance yet, and this plan does not say how. Until then the rule gives the order of arrival too.
 
 The queue works without it in the order of arrival, so nobody waits for you. Batches and the failure search stay in v0.4.
 
