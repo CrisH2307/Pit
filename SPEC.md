@@ -494,7 +494,7 @@ Each one is an automated test.
 - **AC4.** If `main` moves after testing, the candidate does not land.
 - **AC5.** If a PR head or requirement changes before the land intent, the candidate does not land.
 - **AC6.** Stopping the engine at each landing step never loses or repeats a landing.
-- **AC7.** In 1,000 random queue simulations, every landed SHA has a complete passing run. Run with `k = 1` first, and with batches in v0.4.
+- **AC7.** In 1,000 random queue simulations, every landed SHA has a complete passing run. Run with `k = 1` first, and with batches in v0.4. CI plays 20 of them. The comment of `TestAC7_RandomQueues` shows how to play all of them.
 - **AC8.** With no early warning raised, PRs A and B pass alone, are held together, and the comment quotes both clauses.
 - **AC9.** With no early warning raised, if B already landed, A is held.
 - **AC10.** Editing tests or returning a fake exit code cannot pass a check.

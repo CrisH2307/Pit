@@ -75,6 +75,7 @@ type pit struct {
 	tests  *jobs.Runner // only for the tests of merges
 	gh     *github.Client
 	ai     *model
+	rules  *policy.Queue
 }
 
 // start runs Pit with a queue on a repository with these open pull requests.
@@ -106,7 +107,7 @@ func start(t *testing.T, before ...string) *pit {
 	maps.Copy(commands, approval.Commands)
 	m := &model{}
 	p := &pit{
-		T: t, fake: fake, db: db, sql: sql, ai: m,
+		T: t, fake: fake, db: db, sql: sql, ai: m, rules: rules,
 		gh:     gh,
 		tests:  &jobs.Runner{Store: db, Log: log, Handlers: map[store.Kind]jobs.Handler{store.RunTest: queue.Test(gh, db, rules), store.CleanUp: queue.Clean(gh, db)}},
 		poller: &intake.Poller{GitHub: gh, Store: db, Repo: githubtest.Repo, Log: log},
