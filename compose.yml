@@ -1,14 +1,49 @@
-# Postgres for development. Only this computer can reach it.
-# Create a .env file with PIT_DB_PASSWORD=<any password> first.
+# Pit and its database. The README explains the settings, which come from a file .env in this folder.
+name: pit
 services:
+  pit:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Only the owner of the private key can read it, so PIT_UID must be the number of this user.
+    user: ${PIT_UID:-65532}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DATABASE_URL: postgres://pit@postgres:5432/pit?sslmode=disable
+      PGPASSWORD: ${PIT_DB_PASSWORD:?}
+      PIT_APP_ID: ${PIT_APP_ID:-}
+      PIT_REPO: ${PIT_REPO:-}
+      PIT_TARGET_BRANCH: ${PIT_TARGET_BRANCH:-}
+      PIT_LOG_LEVEL: ${PIT_LOG_LEVEL:-}
+      PIT_PRIVATE_KEY_FILE: /config/app.pem
+      PIT_POLICY_FILE: /config/policy.json
+      PIT_AI_KEY_FILE: ${PIT_AI_KEY_FILE:-}
+    volumes:
+      - type: bind
+        source: ${PIT_CONFIG:-${HOME}/.pit}
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+    extra_hosts: ["host.docker.internal:host-gateway"] # for an AI server on this computer
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
   postgres:
-    image: postgres:18
+    image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    restart: unless-stopped
     environment:
       POSTGRES_USER: pit
       POSTGRES_DB: pit
       POSTGRES_PASSWORD: ${PIT_DB_PASSWORD:?}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${PIT_DB_PORT:-5432}:5432" # Only this computer can reach it.
     volumes:
       - postgres:/var/lib/postgresql
     healthcheck:

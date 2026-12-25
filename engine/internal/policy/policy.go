@@ -129,7 +129,8 @@ func checkAddress(address string) error {
 		return errors.New("address must look like https://example.com/v1")
 	}
 	ip := net.ParseIP(u.Hostname())
-	local := u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+	// The last name is this computer, as a program in Docker sees it.
+	local := u.Hostname() == "localhost" || u.Hostname() == "host.docker.internal" || ip != nil && ip.IsLoopback()
 	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
 		return errors.New("address must start with https. Only this computer may use http")
 	}
