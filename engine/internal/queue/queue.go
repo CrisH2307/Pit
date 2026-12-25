@@ -27,7 +27,7 @@ type State struct {
 	Accept  []string  // what an approver must accept
 	Code    string    // for the command. Empty if something is missing, if Pit is not ready, or if it is in the queue.
 
-	item  domain.Item
+	Item  domain.Item // what these facts are about
 	entry int64
 }
 
@@ -46,7 +46,11 @@ func Look(ctx context.Context, tx pgx.Tx, workItemID int64, q *policy.Queue) (*S
 		return nil, err
 	}
 	now, missing, waiting := check(c, q)
-	s := &State{Missing: missing, Waiting: waiting, Accept: now.Accept, item: c.Item}
+	s := &State{Missing: missing, Waiting: waiting, Accept: show(now.Accept), Item: c.Item}
+	if size(s.Accept) > maxAccept { // Nobody can accept what the comment does not show.
+		s.Accept, missing = nil, append(missing, "The list of what an approver must accept is too long for a comment.")
+		s.Missing = missing
+	}
 	if e != nil && e.Result == "" {
 		var seen facts
 		if err := json.Unmarshal([]byte(e.Facts), &seen); err != nil {
@@ -66,7 +70,7 @@ func Look(ctx context.Context, tx pgx.Tx, workItemID int64, q *policy.Queue) (*S
 	}
 	s.Changed = e != nil && e.Result == store.EntryChanged
 	if c.Pull == nil {
-		if err := store.RequestUnlessFailed(ctx, tx, workItemID, store.ReadFiles); err != nil {
+		if err := store.RequestFiles(ctx, tx, workItemID); err != nil {
 			return nil, err
 		}
 	}
@@ -169,12 +173,10 @@ func enter(q *policy.Queue, accept bool) command.Func {
 			return "", err
 		}
 		switch {
-		case s == nil || s.item.Head != c.Now.Head || s.item.Body != c.Now.Body && !slices.Equal(domain.Links(s.item.HTML), domain.Links(c.Now.HTML)):
+		case s == nil || s.Item.Head != c.Now.Head || s.Item.Body != c.Now.Body && !slices.Equal(domain.Links(s.Item.HTML), domain.Links(c.Now.HTML)):
 			return "Nothing was queued, because the pull request changed a moment ago. Look at it again when this comment shows the new commit.", nil
 		case s.entry != 0:
 			return "This pull request is in the queue already.", nil
-		case c.Now.Draft:
-			return "Nothing was queued, because this pull request is a draft.", nil
 		case len(s.Missing) > 0:
 			return "Nothing was queued, because something is missing. See the list in this comment.", nil
 		case len(s.Waiting) > 0:
@@ -187,7 +189,7 @@ func enter(q *policy.Queue, accept bool) command.Func {
 		if err := store.Enqueue(ctx, tx, c.WorkItemID, s.Code, c.Actor, reason); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Queued the commit `%.7s`.", s.item.HeadSHA), nil
+		return fmt.Sprintf("Queued the commit `%.7s`.", s.Item.HeadSHA), nil
 	}
 }
 

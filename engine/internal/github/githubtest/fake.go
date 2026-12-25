@@ -235,7 +235,6 @@ func (s *Server) Items() (list []domain.Item) {
 	for _, it := range s.items {
 		one := it.Item
 		one.MergedAt = time.Time{} // Pit does not keep it with the item.
-		one.Draft = false
 		list = append(list, one)
 	}
 	slices.SortFunc(list, func(a, b domain.Item) int { return a.Number - b.Number })

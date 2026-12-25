@@ -3,6 +3,7 @@ package queue_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -284,6 +285,8 @@ func TestWhatTakesAPullRequestOut(t *testing.T) {
 	for name, change := range map[string]func(p *pit, issue, pr int){
 		"commit":        func(p *pit, _, pr int) { p.fake.Push(pr); p.sync() },
 		"silent commit": func(p *pit, _, pr int) { p.fake.PushSilently(pr); p.sync() },
+		"draft":         func(p *pit, _, pr int) { p.edit(pr, func(it *domain.Item) { it.Draft = true }) },
+		"target branch": func(p *pit, _, _ int) { p.poller.Target = "other"; p.sync() },
 		"branch":        func(p *pit, _, pr int) { p.edit(pr, func(it *domain.Item) { it.BaseBranch = "other" }) },
 		"no requirement": func(p *pit, _, pr int) {
 			p.edit(pr, func(it *domain.Item) { it.Body = "Nothing" })
@@ -364,7 +367,7 @@ func TestAC11_MissingComparisonNeedsAnAck(t *testing.T) {
 	p.ai.reason = "the AI took too long"
 	p.approved("Users can log out")
 	pr := p.open(true, "Requirement: #2")
-	p.shows(pr, "an approver must accept this:", "- Requirement #2 was not compared with #1.1.")
+	p.shows(pr, "an approver must accept this:", "- Requirement #2 was not compared with these clauses: #1.1")
 	code := p.code(pr, "ack")
 	p.say(pr, "/pit queue "+code)
 	p.shows(pr, "Nothing was queued, because an approver must accept the list")
@@ -385,7 +388,7 @@ func TestAC11_MissingComparisonNeedsAnAck(t *testing.T) {
 	// Something else is missing.
 	p.ai.reason = "the AI took too long"
 	p.approved("Users can print")
-	p.shows(pr, out, "- Requirement #2 was not compared with #4.1.")
+	p.shows(pr, out, "- Requirement #2 was not compared with these clauses: #4.1")
 	if p.code(pr, "ack") == code {
 		t.Fatal("the code stands for two lists")
 	}
@@ -416,7 +419,7 @@ func TestPitWaitsForARunningComparison(t *testing.T) {
 }
 
 func TestThePullRequestSeesTheEndOfAComparisonByAnotherIssue(t *testing.T) {
-	for reason, want := range map[string]string{"": "/pit queue ", "the AI took too long": "- Requirement #1 was not compared with #3.1."} {
+	for reason, want := range map[string]string{"": "/pit queue ", "the AI took too long": "- Requirement #1 was not compared with these clauses: #3.1"} {
 		p := start(t)
 		p.approved("Users can log in")
 		pr := p.open(true, "Requirement: #1")
@@ -439,14 +442,14 @@ func TestFilesThatNeedAnAck(t *testing.T) {
 		want  string // Empty: nothing to accept.
 	}{
 		"other files":      {files: []githubtest.File{{Name: "main.go"}, {Name: "my.go.mod"}, {Name: "x/db/schema.sql"}, {Name: "infra.txt"}, {Name: "x/infra/a"}, {Name: ".githubx"}}},
-		"workflow":         {files: []githubtest.File{{Name: "a"}, {Name: "b"}, {Name: "c"}, {Name: ".github/workflows/ci.yml"}}, want: "- It changes the protected file .github/workflows/ci.yml"},
-		"in a folder":      {files: []githubtest.File{{Name: "tools/go.mod"}}, want: "protected file tools/go.mod"},
-		"other case":       {files: []githubtest.File{{Name: "Go.Mod"}}, want: "protected file Go.Mod"},
-		"path":             {files: []githubtest.File{{Name: "db/schema.sql"}}, want: "protected file db/schema.sql"},
-		"folder":           {files: []githubtest.File{{Name: "infra/x/y"}}, want: "protected file infra/x/y"},
-		"moved away":       {files: []githubtest.File{{Name: "old.txt", Previous: "go.mod"}}, want: "protected file go.mod"},
+		"workflow":         {files: []githubtest.File{{Name: "a"}, {Name: "b"}, {Name: "c"}, {Name: ".github/workflows/ci.yml"}}, want: "- It changes these protected files: .github/workflows/ci.yml"},
+		"in a folder":      {files: []githubtest.File{{Name: "tools/go.mod"}}, want: "protected files: tools/go.mod"},
+		"other case":       {files: []githubtest.File{{Name: "Go.Mod"}}, want: "protected files: Go.Mod"},
+		"path":             {files: []githubtest.File{{Name: "db/schema.sql"}}, want: "protected files: db/schema.sql"},
+		"folder":           {files: []githubtest.File{{Name: "infra/x/y"}}, want: "protected files: infra/x/y"},
+		"moved away":       {files: []githubtest.File{{Name: "old.txt", Previous: "go.mod"}}, want: "protected files: go.mod"},
 		"list is too long": {files: []githubtest.File{{Name: "a"}, {Name: "b"}}, hide: true, want: "GitHub does not list them all"},
-		"strange name":     {files: []githubtest.File{{Name: "infra/a\n```\n@everyone"}}, want: `- It changes the protected file "infra/a\n` + "```" + `\n@everyone"`},
+		"strange name":     {files: []githubtest.File{{Name: "infra/a\n```\n@everyone"}}, want: `- It changes these protected files: "infra/a\n` + "```" + `\n@everyone"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := start(t)
@@ -490,10 +493,9 @@ func TestRefused(t *testing.T) {
 	other := p.open(true, "No requirement")
 	p.shows(other, "- It names no requirement.")
 	code := p.code(other, "ack")
-	p.fake.Edit(other, func(it *domain.Item) { it.Draft = true })
-	p.say(other, "/pit ack "+code+" a typing mistake")
-	p.shows(other, "because this pull request is a draft.")
-	p.fake.Edit(other, func(it *domain.Item) { it.Draft = false })
+	p.edit(other, func(it *domain.Item) { it.Draft = true })
+	p.shows(other, "- It is a draft.")
+	p.edit(other, func(it *domain.Item) { it.Draft = false })
 	p.say(other, "/pit ack abcdefgh a typing mistake")
 	p.shows(other, "because this is not the newest code.")
 	p.fake.AddComment(other, "stranger", "/pit ack "+code+" a typing mistake")
@@ -567,4 +569,61 @@ func TestAnswerThatWasPartlyUsableNeedsAnAck(t *testing.T) {
 	pr := p.open(true, "Requirement: #2")
 	p.shows(pr, "- A part of the AI's answer about requirement #2 was not usable.")
 	p.code(pr, "ack")
+}
+
+func TestNobodyAcceptsWhatTheCommentDoesNotShow(t *testing.T) {
+	p := start(t)
+	var files []githubtest.File
+	for i := range 60 {
+		files = append(files, githubtest.File{Name: fmt.Sprintf(".github/a%02d", i)})
+	}
+	pr := p.fake.Open("Title", true)
+	p.fake.Change(pr, append(files, githubtest.File{Name: ".github/workflows/ci.yml"})...)
+	p.sync()
+	text := strings.Join(strings.Fields(p.text(pr)), " ")
+	if !strings.Contains(text, ".github/a59, .github/workflows/ci.yml") {
+		t.Fatalf("not everything is there:\n%s", text)
+	}
+	p.code(pr, "ack")
+
+	for i := range files {
+		files[i].Name += strings.Repeat("x", 3000)
+	}
+	p.fake.Change(pr, files...)
+	p.sync()
+	p.shows(pr, "- The list of what an approver must accept is too long for a comment.")
+	p.hides(pr, "/pit ack", "xxx")
+}
+
+func TestLessThanAcceptedStaysInTheQueue(t *testing.T) {
+	p := start(t)
+	p.ai.reason = "the AI took too long"
+	p.approved("Users can log in")
+	p.approved("Users can log out")
+	three := p.approved("Users can print")
+	pr := p.open(true, "Requirement: #1")
+	p.shows(pr, "- Requirement #1 was not compared with these clauses: #2.1, #3.1")
+	p.say(pr, "/pit ack "+p.code(pr, "ack")+" fine")
+	p.edit(three, func(it *domain.Item) { it.State = domain.Closed })
+	p.shows(pr, in)
+}
+
+func TestFilesFailedForAnOldCommit(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/files") {
+			w.WriteHeader(422)
+			return true
+		}
+		return false
+	})
+	pr := p.open(true, "Requirement: #1")
+	p.shows(pr, "Pit reads which files it changes.")
+	p.fake.Fault(nil)
+	p.say(pr, "/pit hold x") // This is no change, so Pit does not try again.
+	p.shows(pr, "Pit reads which files it changes.")
+	p.fake.Push(pr)
+	p.sync()
+	p.code(pr, "queue")
 }

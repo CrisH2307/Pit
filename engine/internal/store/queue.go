@@ -38,13 +38,27 @@ func SavePull(ctx context.Context, tx pgx.Tx, workItemID int64, p Pull) error {
 // ShowPulls asks for new comments on the open pull requests that have one. It is meant for the start of the engine,
 // because the queue can be new or have other rules now.
 func (s *Store) ShowPulls(ctx context.Context) error {
-	return s.Locked(ctx, func(tx pgx.Tx) error {
-		comment := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, Comment) }
-		return forEach(ctx, tx, comment, `
-			SELECT w.id FROM work_items w
-			CROSS JOIN LATERAL (SELECT is_pr, state FROM snapshots WHERE work_item_id = w.id ORDER BY seq DESC LIMIT 1) s
-			WHERE is_pr AND state = 'open' AND EXISTS (SELECT FROM jobs WHERE work_item_id = w.id AND kind = 'comment')`)
-	})
+	return s.Locked(ctx, func(tx pgx.Tx) error { return showPulls(ctx, tx) })
+}
+
+func showPulls(ctx context.Context, tx pgx.Tx) error {
+	comment := func(ctx context.Context, tx pgx.Tx, id int64) error { return Request(ctx, tx, id, Comment) }
+	return forEach(ctx, tx, comment, `
+		SELECT w.id FROM work_items w
+		CROSS JOIN LATERAL (SELECT is_pr, state FROM snapshots WHERE work_item_id = w.id ORDER BY seq DESC LIMIT 1) s
+		WHERE is_pr AND state = 'open' AND EXISTS (SELECT FROM jobs WHERE work_item_id = w.id AND kind = 'comment')`)
+}
+
+// RequestFiles asks for the files of a pull request. If that failed for good, it asks again only after a change of the
+// pull request.
+func RequestFiles(ctx context.Context, tx pgx.Tx, workItemID int64) error {
+	var failed bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM jobs WHERE work_item_id = $1 AND kind = $2 AND state = 'failed'
+			AND requested_at >= (SELECT max(seen_at) FROM snapshots WHERE work_item_id = $1))`, workItemID, ReadFiles).Scan(&failed); err != nil || failed {
+		return err
+	}
+	return Request(ctx, tx, workItemID, ReadFiles)
 }
 
 // Locked runs a transaction that decides with what counts, outside of a job.
@@ -93,7 +107,7 @@ func ReadCandidate(ctx context.Context, tx pgx.Tx, workItemID int64) (c Candidat
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return c, err
 	}
-	if err == nil && p.Head == c.Head {
+	if err == nil && p.HeadSHA == c.HeadSHA && p.BaseBranch == c.BaseBranch {
 		c.Pull = &p
 	}
 	named, err := links(ctx, tx, workItemID)

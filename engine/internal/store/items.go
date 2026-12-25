@@ -110,6 +110,18 @@ func (s *Store) SavePoll(ctx context.Context, repoID int64, p Poll) error {
 				return err
 			}
 		}
+		// The target branch decides what can be in the queue.
+		if p.Target != "" {
+			var same bool
+			if err := tx.QueryRow(ctx, `SELECT target_branch = $2 FROM repos WHERE id = $1`, repoID, p.Target).Scan(&same); err != nil {
+				return err
+			}
+			if !same {
+				if err := showPulls(ctx, tx); err != nil {
+					return err
+				}
+			}
+		}
 		_, err = tx.Exec(ctx, `
 			UPDATE repos SET polled_at = $2, first_polled_at = coalesce(first_polled_at, $2),
 				target_branch = coalesce(nullif($3, ''), target_branch)
@@ -145,8 +157,8 @@ func (s *Store) Snapshot(ctx context.Context, workItemID int64) (Snapshot, error
 // again at 1, while GitHub already shows a later number.
 func Renumber(ctx context.Context, tx pgx.Tx, workItemID int64, seq int) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, html, author, head_sha, base_branch)
-		SELECT work_item_id, $2, is_pr, state, title, body, html, author, head_sha, base_branch FROM snapshots
+		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, html, author, head_sha, base_branch, draft)
+		SELECT work_item_id, $2, is_pr, state, title, body, html, author, head_sha, base_branch, draft FROM snapshots
 		WHERE work_item_id = $1 AND seq < $2 ORDER BY seq DESC LIMIT 1`, workItemID, seq)
 	return err
 }
@@ -158,13 +170,13 @@ type stored struct {
 }
 
 const selectCurrent = `
-	SELECT DISTINCT ON (w.id) w.id, s.seq, w.number, s.is_pr, s.state, s.title, s.body, s.html, s.author, s.head_sha, s.base_branch
+	SELECT DISTINCT ON (w.id) w.id, s.seq, w.number, s.is_pr, s.state, s.title, s.body, s.html, s.author, s.head_sha, s.base_branch, s.draft
 	FROM work_items w JOIN snapshots s ON s.work_item_id = w.id
 	WHERE %s ORDER BY w.id, s.seq DESC`
 
 func scanStored(row pgx.CollectableRow) (st stored, err error) {
 	i := &st.item
-	err = row.Scan(&st.id, &st.seq, &i.Number, &i.IsPR, &i.State, &i.Title, &i.Body, &i.HTML, &i.Author, &i.HeadSHA, &i.BaseBranch)
+	err = row.Scan(&st.id, &st.seq, &i.Number, &i.IsPR, &i.State, &i.Title, &i.Body, &i.HTML, &i.Author, &i.HeadSHA, &i.BaseBranch, &i.Draft)
 	return st, err
 }
 
@@ -215,8 +227,8 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Change{}, err
 	}
-	it.MergedAt = time.Time{}            // Landed stores it.
-	it.Rejected, it.Draft = false, false // Nobody needs them later.
+	it.MergedAt = time.Time{} // Landed stores it.
+	it.Rejected = false       // Nobody needs it later.
 	if err == nil && it.State == domain.Gone {
 		// Keep what the item was. Only its state is new.
 		was := old.item
@@ -266,9 +278,9 @@ func SaveHTML(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, html st
 
 func insertSnapshot(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, it domain.Item) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, html, author, head_sha, base_branch)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		workItemID, seq, it.IsPR, it.State, it.Title, it.Body, it.HTML, it.Author, it.HeadSHA, it.BaseBranch)
+		INSERT INTO snapshots (work_item_id, seq, is_pr, state, title, body, html, author, head_sha, base_branch, draft)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		workItemID, seq, it.IsPR, it.State, it.Title, it.Body, it.HTML, it.Author, it.HeadSHA, it.BaseBranch, it.Draft)
 	if err != nil {
 		return fmt.Errorf("save a snapshot of item %d: %w", it.Number, err)
 	}

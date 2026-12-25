@@ -2,6 +2,7 @@
 package queue
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -16,14 +17,39 @@ import (
 type facts struct {
 	domain.Head
 	Requirements []int64  // the IDs of the requirements. A new text of an issue has a new one.
-	Accept       []string // what is missing or needs a second look
+	Accept       []accept // what is missing or needs a second look
+}
+
+// accept is one thing that an approver accepts. Things with the same text appear in one line, with their names.
+type accept struct{ Text, Name string }
+
+// maxAccept leaves enough room in a comment for the rest. GitHub allows 65,536 characters.
+const maxAccept = 20_000
+
+// show returns one line for each text.
+func show(list []accept) (lines []string) {
+	for i, a := range list {
+		if i > 0 && list[i-1].Text == a.Text {
+			lines[len(lines)-1] += ", " + a.Name
+			continue
+		}
+		lines = append(lines, strings.TrimSpace(a.Text+" "+a.Name))
+	}
+	return lines
+}
+
+func size(lines []string) (n int) {
+	for _, l := range lines {
+		n += len(l)
+	}
+	return n
 }
 
 // covers reports if a yes to these facts is still a yes to newer ones. Something that is not missing any more needs no
 // new yes.
 func (f facts) covers(now facts) bool {
 	return f.Head == now.Head && slices.Equal(f.Requirements, now.Requirements) &&
-		!slices.ContainsFunc(now.Accept, func(a string) bool { return !slices.Contains(f.Accept, a) })
+		!slices.ContainsFunc(now.Accept, func(a accept) bool { return !slices.Contains(f.Accept, a) })
 }
 
 // check looks at everything at once, so that nobody has to try again and again. Missing must be repaired first, and an
@@ -33,6 +59,9 @@ func check(c store.Candidate, q *policy.Queue) (f facts, missing, waiting []stri
 	if c.Target == "" || c.BaseBranch != c.Target {
 		missing = append(missing, "It goes into another branch than the target branch.")
 	}
+	if c.Draft {
+		missing = append(missing, "It is a draft.")
+	}
 	switch {
 	case c.Pull == nil:
 		waiting = append(waiting, "Pit reads which files it changes.")
@@ -40,16 +69,16 @@ func check(c store.Candidate, q *policy.Queue) (f facts, missing, waiting []stri
 		missing = append(missing, "Its commits are in a fork. Pit merges only branches of this repository.")
 	default:
 		if !c.Pull.Complete {
-			f.Accept = append(f.Accept, "It changes so many files that GitHub does not list them all.")
+			f.Accept = append(f.Accept, accept{Text: "It changes so many files that GitHub does not list them all."})
 		}
 		for _, name := range c.Pull.Files {
 			if protected(name, q.ProtectedFiles) {
-				f.Accept = append(f.Accept, "It changes the protected file "+printable(name))
+				f.Accept = append(f.Accept, accept{"It changes these protected files:", printable(name)})
 			}
 		}
 	}
 	if len(c.Links) == 0 {
-		f.Accept = append(f.Accept, "It names no requirement.")
+		f.Accept = append(f.Accept, accept{Text: "It names no requirement."})
 	}
 	for _, l := range c.Links {
 		if problem := requirement(l); problem != "" {
@@ -63,17 +92,19 @@ func check(c store.Candidate, q *policy.Queue) (f facts, missing, waiting []stri
 			}
 		}
 		if l.Comparison.Unsure {
-			f.Accept = append(f.Accept, fmt.Sprintf("A part of the AI's answer about requirement #%d was not usable.", l.Issue))
+			f.Accept = append(f.Accept, accept{Text: fmt.Sprintf("A part of the AI's answer about requirement #%d was not usable.", l.Issue)})
 		}
-		switch left := names(l.Comparison.Left); {
-		case left == "":
+		switch {
+		case len(l.Comparison.Left) == 0:
 		case l.Comparing:
 			waiting = append(waiting, fmt.Sprintf("Pit compares requirement #%d with other requirements.", l.Issue))
 		default:
-			f.Accept = append(f.Accept, fmt.Sprintf("Requirement #%d was not compared with %s.", l.Issue, left))
+			for _, o := range l.Comparison.Left {
+				f.Accept = append(f.Accept, accept{fmt.Sprintf("Requirement #%d was not compared with these clauses:", l.Issue), o.String()})
+			}
 		}
 	}
-	slices.Sort(f.Accept) // The order of a list from GitHub or from the database is no new fact.
+	slices.SortFunc(f.Accept, func(a, b accept) int { return cmp.Or(cmp.Compare(a.Text, b.Text), cmp.Compare(a.Name, b.Name)) }) // The order of a list from GitHub or from the database is no new fact.
 	f.Accept = slices.Compact(f.Accept)
 	return f, missing, waiting
 }
@@ -96,14 +127,6 @@ func requirement(l store.Named) string {
 		return "belongs to a closed issue. Open it again until the pull request is merged."
 	}
 	return ""
-}
-
-func names(clauses []store.Clause) string {
-	var list []string
-	for _, c := range clauses {
-		list = append(list, c.String())
-	}
-	return strings.Join(list, ", ")
 }
 
 // protected reports if a change of a file needs a reason. Upper and lower case are the same, because they are the same

@@ -31,6 +31,14 @@ type View struct {
 }
 
 func load(ctx context.Context, db *store.Store, workItemID int64, rules *policy.Queue) (v View, err error) {
+	if rules != nil {
+		if err := db.Locked(ctx, func(tx pgx.Tx) (err error) {
+			v.Queue, err = queue.Look(ctx, tx, workItemID, rules)
+			return err
+		}); err != nil {
+			return v, err
+		}
+	}
 	if v.Snapshot, err = db.Snapshot(ctx, workItemID); err != nil {
 		return v, err
 	}
@@ -38,13 +46,9 @@ func load(ctx context.Context, db *store.Store, workItemID int64, rules *policy.
 		return v, err
 	}
 	if v.IsPR {
-		if rules != nil {
-			if err := db.Locked(ctx, func(tx pgx.Tx) (err error) {
-				v.Queue, err = queue.Look(ctx, tx, workItemID, rules)
-				return err
-			}); err != nil {
-				return v, err
-			}
+		if v.Queue != nil && v.Queue.Item != v.Item {
+			// There is a new commit since this look. The code must not appear next to it. Another comment follows.
+			v.Queue = nil
 		}
 		v.Links, err = db.Links(ctx, workItemID)
 		return v, err
@@ -239,15 +243,9 @@ func queued(s *queue.State) string {
 
 const notYet = "This version of Pit does not test and merge yet."
 
-const maxLines = 50
-
 func lines(list []string) string {
 	var b strings.Builder
-	for i, one := range list {
-		if i == maxLines {
-			fmt.Fprintf(&b, "And %d more\n", len(list)-i)
-			break
-		}
+	for _, one := range list {
 		b.WriteString(wrap("- ", one))
 	}
 	return fenced(b.String())
