@@ -43,7 +43,9 @@ func TestNext(t *testing.T) {
 		{"a day counts when it is full", []domain.Entry{entry(1, 3, 3*day-time.Second), entry(2, 6, 0)}, 2},
 		{"both waited", []domain.Entry{entry(1, 1, 5*day), entry(2, 3, 4*day), entry(3, 2, 4*day)}, 2},
 		{"the same time: the lower ID", []domain.Entry{entry(1, 3, day), entry(2, 3, day)}, 1},
-		{"a clock that is behind takes no points away", []domain.Entry{entry(1, 3, -2*day), entry(2, 2, -3*day)}, 1},
+		{"parts of a day do not count", []domain.Entry{entry(1, 3, 2*day), entry(2, 4, 36*time.Hour)}, 1},
+		{"equal: the time decides before the ID", []domain.Entry{entry(1, 6, time.Hour), entry(2, 6, 2*time.Hour)}, 2},
+		{"a time in the future takes no points away", []domain.Entry{entry(1, 3, -2*day), entry(2, 2, 0)}, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := slices.Clone(c.waiting)

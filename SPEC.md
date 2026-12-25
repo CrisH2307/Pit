@@ -275,7 +275,7 @@ A confirmed scenario becomes a permanent check. Pairs that overlap but were not 
 
 ### 6.3 Merge queue
 
-Order by importance plus one point for each full waiting day, then by enqueue time. An importance that nobody set counts as 3. Until people can set it, the queue works in the order of arrival. Test one candidate at a time with up to `k = 4` PRs. Until v0.4, `k` is always 1.
+Order by importance plus one point for each full waiting day, then by enqueue time, then by the lower ID. An enqueue time in the future counts as no waiting. An importance that nobody set counts as 3. Until people can set it, the queue works in the order of arrival. Test one candidate at a time with up to `k = 4` PRs. Until v0.4, `k` is always 1.
 
 From v0.4, choose `k` from the failure rate per PR, not per batch. If 10% of PRs fail, about 34% of batches of 4 fail, so a limit on batch failures would switch between 1 and 4 again and again. Go down to `k = 1` above 12% and return to 4 below 8%. These limits are starting values for the evaluation. Failed batches cost extra runs.
 
