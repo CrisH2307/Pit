@@ -63,7 +63,11 @@ func provider(t *testing.T, clash func(title string) []int, status func(call int
 					list = append(list, map[string]string{"new": in.New[0].ID, "old": "#999.1", "new_quote": "x", "old_quote": "x", "why": "x"})
 					continue
 				}
-				o := in.Old[n-1]
+				i := slices.IndexFunc(in.Old, func(o struct{ ID, Text string }) bool { return o.ID == fmt.Sprintf("#%d.1", n) })
+				if i < 0 {
+					continue // It is in another question.
+				}
+				o := in.Old[i]
 				list = append(list, map[string]string{"new": in.New[0].ID, "old": o.ID, "new_quote": in.New[0].Text, "old_quote": o.Text, "why": "x"})
 			}
 			out = map[string]any{"clashes": list}
@@ -151,6 +155,39 @@ func TestResult(t *testing.T) {
 				t.Fatalf("%v after %d calls:\n%s", err, *calls, out.String())
 			}
 		})
+	}
+}
+
+func TestGroupSize(t *testing.T) {
+	policy, calls := provider(t, good, func(int) int { return 0 })
+	for size, want := range map[string]struct {
+		calls int
+		text  string
+	}{
+		"50": {77, "50 clauses that count already.\n\n1 of 70."},
+		"20": {217, "at most 20 of these clauses, so an issue needs 3 questions."},
+		"10": {357, "so an issue needs 5 questions."},
+		"0":  {0, "from 1 to 50"}, "51": {0, "from 1 to 50"}, "x": {0, "from 1 to 50"},
+	} {
+		*calls = 0
+		var out strings.Builder
+		err := run(t.Context(), func(name string) string {
+			return map[string]string{"PIT_POLICY_FILE": policy, "PIT_GROUP_SIZE": size}[name]
+		}, &out, sleep)
+		got := out.String() + fmt.Sprint(err)
+		if *calls != want.calls || !strings.Contains(got, want.text) || want.calls > 0 && !strings.Contains(got, "Clashes found: 30 of 30. False warnings: 0. No result: 0.") {
+			t.Errorf("%s: %d calls:\n%s", size, *calls, got)
+		}
+	}
+	// Pit saves each answer, so one question without a result does not take away the clash of another one.
+	policy, _ = provider(t, good, func(call int) int { return map[bool]int{true: 500}[call == 3 || call == 4] })
+	var out strings.Builder
+	noWait := func(context.Context, time.Duration) error { return nil }
+	if err := run(t.Context(), func(name string) string {
+		return map[string]string{"PIT_POLICY_FILE": policy, "PIT_GROUP_SIZE": "25"}[name]
+	}, &out, noWait); err != nil || !strings.Contains(out.String(), "Clashes found: 30 of 30. False warnings: 0. No result: 1.") ||
+		strings.Contains(out.String(), "The model passed") {
+		t.Errorf("%v:\n%s", err, out.String())
 	}
 }
 
