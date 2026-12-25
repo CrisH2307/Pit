@@ -78,7 +78,7 @@ GitHub also makes a test merge for each pull request, but Pit cannot use it. Sin
 
 The spec also repeats a failed test once. Here, Pit does not, because a repeated run costs minutes and a flaky test cannot land in any case. If the same content comes back after a failure, it needs `ack`.
 
-If tests fail, Pit looks at the finished runs for exactly the current commit of `main`. If one of them failed, `main` is broken: Pit pauses the queue and does not blame the pull request. If there is none, the comment says that nobody knows if `main` is healthy. `/pit queue repair` then tests one pull request that repairs `main`, and nothing else can land before it.
+If tests fail, Pit looks at the finished runs for exactly the current commit of `main`. If one of them failed, `main` is broken: Pit pauses the queue and does not blame the pull request. If there is none, the comment says that nobody knows if `main` is healthy. For a pull request that is in the queue, `/pit queue repair` then lets it go first, and nothing else can land before it.
 
 ## Landing
 
