@@ -101,12 +101,8 @@ func TestTheMergeIsTested(t *testing.T) {
 	p.shows(pr, in, "The workflows test its merge with the target branch, commit `"+sha[:7])
 	p.finish("success")
 	p.look()
-	p.shows(pr, in, "passed all workflows, commit `"+sha[:7])
-	if got := p.fake.Branches(); got[githubtest.DefaultBranch] != main || got[names[0]] != sha {
-		t.Fatalf("branches = %v", got)
-	}
-	if got := p.results(); got != "" {
-		t.Fatalf("results = %q", got)
+	if p.main() != sha {
+		t.Fatalf("branches = %v", p.fake.Branches())
 	}
 }
 
@@ -119,7 +115,7 @@ func TestResults(t *testing.T) {
 		want string // the result of the last test
 		text string
 	}{
-		{"failure", func() { p.finish("failure") }, "fail", "failed: `ci.yml` failed ([run](https://github.com/"},
+		{"failure", func() { p.finish("failure") }, "fail", "failed: `ci.yml` failed, and Pit does not know if the target branch passes it ([run](https://github.com/"},
 		{"second try", func() {
 			p.finish("failure")
 			p.fake.EditRuns(func(runs []githubtest.Run) []githubtest.Run {
@@ -183,7 +179,7 @@ func TestOneCancelledRun(t *testing.T) {
 	}
 	p.finish("success")
 	p.look()
-	p.shows(pr, "passed all workflows")
+	p.shows(pr, "**Merged by Pit**")
 }
 
 func TestAFailureNeedsAck(t *testing.T) {
@@ -194,17 +190,20 @@ func TestAFailureNeedsAck(t *testing.T) {
 	p.finish("failure")
 	p.look()
 	p.shows(pr, out, "The tests of this commit failed before")
+
+	p.fake.Push(pr) // The failure was about another commit.
+	p.sync()
+	p.hides(pr, "failed before")
+	p.say(pr, "/pit queue "+p.code(pr, "queue"))
+	p.look()
+	p.finish("failure")
+	p.look()
 	p.say(pr, "/pit ack "+p.code(pr, "ack")+" the server was full")
 	p.shows(pr, in)
 	p.look()
 	p.finish("success")
 	p.look()
-	p.shows(pr, "passed all workflows")
-
-	p.fake.Push(pr) // The failure was about another commit.
-	p.sync()
-	p.hides(pr, "failed before")
-	p.shows(pr, "/pit queue ")
+	p.shows(pr, "**Merged by Pit**")
 }
 
 func TestATextConflict(t *testing.T) {
@@ -232,27 +231,20 @@ func TestNothingToMerge(t *testing.T) {
 }
 
 func TestTheTargetBranchMoves(t *testing.T) {
-	for _, passed := range []bool{false, true} {
-		p := start(t)
-		p.approved("Users can log in")
-		pr := p.queued()
-		p.look()
-		first := p.branches()
-		if passed {
-			p.finish("success")
-			p.look()
-			p.shows(pr, "passed all workflows")
-		}
-		main := p.fake.PushTo(githubtest.DefaultBranch, "from a person")
-		p.look()
-		p.shows(pr, in, "The workflows test")
-		got := p.branches()
-		if len(got) != 1 || got[0] == first[0] || p.fake.Commit(p.fake.Branches()[got[0]]).Parents[0] != main {
-			t.Fatalf("branches = %q", got)
-		}
-		if got := p.results(); got != "dropped," {
-			t.Fatalf("results = %q", got)
-		}
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.look()
+	first := p.branches()
+	main := p.fake.PushTo(githubtest.DefaultBranch, "from a person")
+	p.look()
+	p.shows(pr, in, "The workflows test")
+	got := p.branches()
+	if len(got) != 1 || got[0] == first[0] || p.fake.Commit(p.fake.Branches()[got[0]]).Parents[0] != main {
+		t.Fatalf("branches = %q", got)
+	}
+	if got := p.results(); got != "dropped," {
+		t.Fatalf("results = %q", got)
 	}
 }
 
@@ -414,7 +406,7 @@ func TestALongOutage(t *testing.T) {
 	p.shows(pr, in, "The workflows test")
 	p.fake.Fault(nil)
 	p.look()
-	p.shows(pr, "passed all workflows")
+	p.shows(pr, "**Merged by Pit**")
 }
 
 // GitHub never lets Pit delete the branches. This must not use up Pit's writes or hold up the queue.
@@ -464,15 +456,13 @@ func TestBranchesThatStay(t *testing.T) {
 	}
 }
 
-// After a pass, the owner adds a workflow. The old result does not count.
+// During a test, the owner adds a workflow. The old test does not count.
 func TestThePolicyNamesMoreWorkflows(t *testing.T) {
 	p := start(t)
 	p.approved("Users can log in")
 	pr := p.queued()
 	p.look()
 	p.finish("success")
-	p.look()
-	p.shows(pr, "passed all workflows")
 	p.fake.SetWorkflows("ci.yml", "e2e.yml")
 	rules := &policy.Queue{Workflows: []string{"ci.yml", "e2e.yml"}, TimeoutMinutes: new(60)}
 	p.tests.Handlers[store.RunTest] = queue.Test(p.gh, p.db, rules)
@@ -480,8 +470,8 @@ func TestThePolicyNamesMoreWorkflows(t *testing.T) {
 	p.shows(pr, in, "The workflows test")
 	p.finish("success")
 	p.look()
-	p.shows(pr, "passed all workflows")
-	if got := p.results(); got != "dropped," {
+	p.shows(pr, "**Merged by Pit**")
+	if got := p.results(); got != "dropped,landed" {
 		t.Fatalf("results = %q", got)
 	}
 }
@@ -556,11 +546,14 @@ func TestEachRequestCanFail(t *testing.T) {
 				p.look()
 				p.fake.Fault(nil)
 				p.look()
-				p.shows(pr, "passed all workflows")
-				if got := p.branches(); len(got) != 1 || !strings.HasPrefix(got[0], "pit/2-") {
-					t.Fatalf("branches = %q", got)
+				p.shows(pr, "**Merged by Pit**")
+				if got := p.branches(); len(got) > 0 {
+					t.Fatalf("branches are left: %q", got)
 				}
-				if got := p.results(); got != "" {
+				if c := p.fake.Commit(p.main()); c.Message != "Merge pull request #2\n\nRequirement: #1" || p.fake.Commit(c.Parents[0]).Message != "first" {
+					t.Fatalf("main = %+v", c)
+				}
+				if got := p.results(); got != "landed" {
 					t.Fatalf("results = %q", got)
 				}
 			})

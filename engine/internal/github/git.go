@@ -154,3 +154,21 @@ func (c *Client) Runs(ctx context.Context, branch, sha string) (list []Run, err 
 	}
 	return list, nil
 }
+
+// MoveBranch sets a branch to a commit that contains its newest one. Otherwise GitHub refuses it.
+func (c *Client) MoveBranch(ctx context.Context, name, sha string) error {
+	return c.write(ctx, http.MethodPatch, c.path("/git/refs/heads/%s", name), map[string]any{"sha": sha, "force": false}, nil)
+}
+
+// Contains reports if a commit has an older one in its history, or if they are the same.
+func (c *Client) Contains(ctx context.Context, sha, old string) (bool, error) {
+	var all struct{ Status string }
+	_, err := c.do(ctx, http.MethodGet, c.path("/compare/%s...%s?per_page=1", old, sha), nil, &all)
+	if errors.Is(err, ErrNotFound) { // They have nothing in common.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return all.Status == "ahead" || all.Status == "identical", nil
+}

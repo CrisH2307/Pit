@@ -166,26 +166,33 @@ type Entry struct {
 	ID     int64
 	Facts  string // what the approver accepted
 	At     time.Time
-	Result string // Empty: it is in the queue. Or a result of its last test, or EntryChanged or EntryHeld.
+	Result string // Empty: it is in the queue. Or a result of its last test, or one of the results below.
 
 	Reason string // why Pit ended it, or empty
-	URL    string // the run that decided in its newest test, or empty
+	Repair bool   // It repairs the target branch.
+
+	// About its newest test, or empty.
+	URL               string // the run that decided
+	HeadSHA, MergeSHA string
 }
 
 // The results of an entry.
 const (
 	EntryChanged = "changed" // Something is different from what the approver saw.
 	EntryHeld    = "held"    // An approver took it out.
+	EntryLanded  = "landed"  // The target branch has it.
 )
 
 // LastEntry returns the newest entry of a pull request, or nil.
 func LastEntry(ctx context.Context, tx pgx.Tx, workItemID int64) (*Entry, error) {
 	var e Entry
 	err := tx.QueryRow(ctx, `
-		SELECT e.id, facts, e.created_at, e.result, CASE WHEN ended_by = '' THEN ended_reason ELSE '' END, coalesce(c.url, '')
+		SELECT e.id, facts, e.created_at, e.result, CASE WHEN ended_by = '' THEN ended_reason ELSE '' END, repair,
+			coalesce(c.url, ''), coalesce(c.head_sha, ''), coalesce(c.merge_sha, '')
 		FROM queue_entries e JOIN queue_codes USING (code)
-		LEFT JOIN LATERAL (SELECT url FROM candidates WHERE entry_id = e.id ORDER BY id DESC LIMIT 1) c ON true
-		WHERE e.work_item_id = $1 ORDER BY e.id DESC LIMIT 1`, workItemID).Scan(&e.ID, &e.Facts, &e.At, &e.Result, &e.Reason, &e.URL)
+		LEFT JOIN LATERAL (SELECT url, head_sha, merge_sha FROM candidates WHERE entry_id = e.id ORDER BY id DESC LIMIT 1) c ON true
+		WHERE e.work_item_id = $1 ORDER BY e.id DESC LIMIT 1`, workItemID).Scan(&e.ID, &e.Facts, &e.At, &e.Result, &e.Reason, &e.Repair,
+		&e.URL, &e.HeadSHA, &e.MergeSHA)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -193,6 +200,12 @@ func LastEntry(ctx context.Context, tx pgx.Tx, workItemID int64) (*Entry, error)
 		return nil, fmt.Errorf("read the queue entry of item %d: %w", workItemID, err)
 	}
 	return &e, nil
+}
+
+// Facts returns what the approver of an entry accepted.
+func Facts(ctx context.Context, tx pgx.Tx, entryID int64) (facts string, err error) {
+	err = tx.QueryRow(ctx, `SELECT facts FROM queue_codes JOIN queue_entries USING (code) WHERE queue_entries.id = $1`, entryID).Scan(&facts)
+	return facts, err
 }
 
 // Enqueue puts a pull request into the queue. It must not be there already.

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/CrisH2307/Pit/engine/internal/domain"
 )
 
 // Test is a merge of a pull request with the target branch, and what the workflows said about it.
@@ -25,16 +27,21 @@ type Test struct {
 	Started    bool          // The test branch is there, so the workflows can run.
 	Age        time.Duration // since the start, on the clock of the database
 	Passed     bool
+	Target     string // the target branch
+	Repair     bool   // An approver said that the pull request repairs the target branch.
+	Landing    bool   // Pit moves the target branch now.
+	Tries      int    // how often GitHub answered a request to move it
 }
 
 const selectTest = `
 	SELECT c.id, e.work_item_id, entry_id, base_sha, head_sha, workflows, temporary, branch, merge_sha, started_at IS NOT NULL,
-		coalesce(extract(epoch FROM now() - started_at), 0)::float8, passed_at IS NOT NULL
+		coalesce(extract(epoch FROM now() - started_at), 0)::float8, passed_at IS NOT NULL, target, repair, landing_at IS NOT NULL, tries
 	FROM candidates c JOIN queue_entries e ON e.id = entry_id `
 
 func scanTest(row pgx.CollectableRow) (t Test, err error) {
 	var seconds float64
-	err = row.Scan(&t.ID, &t.WorkItemID, &t.EntryID, &t.BaseSHA, &t.HeadSHA, &t.Workflows, &t.Temporary, &t.Branch, &t.MergeSHA, &t.Started, &seconds, &t.Passed)
+	err = row.Scan(&t.ID, &t.WorkItemID, &t.EntryID, &t.BaseSHA, &t.HeadSHA, &t.Workflows, &t.Temporary, &t.Branch, &t.MergeSHA, &t.Started, &seconds, &t.Passed,
+		&t.Target, &t.Repair, &t.Landing, &t.Tries)
 	t.Age = time.Duration(seconds * float64(time.Second))
 	return t, err
 }
@@ -57,12 +64,12 @@ func OpenTest(ctx context.Context, q querier, workItemID int64) (*Test, error) {
 }
 
 // StartTest saves a new test with names for its branches. Nobody can guess them, so nobody can take them before.
-func StartTest(ctx context.Context, tx pgx.Tx, e Queued, number int, base, head string, workflows []string) error {
+func StartTest(ctx context.Context, tx pgx.Tx, e Queued, pr domain.Item, base string, workflows []string) error {
 	id := strings.ToLower(rand.Text())
 	_, err := tx.Exec(ctx, `
-		INSERT INTO candidates (repo_id, entry_id, base_sha, head_sha, temporary, branch, workflows)
-		SELECT repo_id, $2, $3, $4, $5, $6, $7 FROM work_items WHERE id = $1`,
-		e.WorkItemID, e.EntryID, base, head, "pit-tmp/"+id, fmt.Sprintf("pit/%d-%s", number, id[:12]), workflows)
+		INSERT INTO candidates (repo_id, entry_id, base_sha, head_sha, temporary, branch, workflows, target)
+		SELECT repo_id, $2, $3, $4, $5, $6, $7, $8 FROM work_items WHERE id = $1`,
+		e.WorkItemID, e.EntryID, base, pr.HeadSHA, "pit-tmp/"+id, fmt.Sprintf("pit/%d-%s", pr.Number, id[:12]), workflows, pr.BaseBranch)
 	if err != nil {
 		return fmt.Errorf("save a new test: %w", err)
 	}
@@ -129,12 +136,15 @@ func (s *Store) Cleaned(ctx context.Context, id int64) error {
 }
 
 // Queued is a pull request in the queue.
-type Queued struct{ EntryID, WorkItemID int64 }
+type Queued struct {
+	EntryID, WorkItemID int64
+	Repair              bool
+}
 
 // Queue returns the pull requests in the queue of the repository of an item, in the order of arrival.
 func Queue(ctx context.Context, tx pgx.Tx, workItemID int64) ([]Queued, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT e.id, e.work_item_id FROM queue_entries e JOIN work_items w ON w.id = e.work_item_id
+		SELECT e.id, e.work_item_id, repair FROM queue_entries e JOIN work_items w ON w.id = e.work_item_id
 		WHERE ended_at IS NULL AND w.repo_id = (SELECT repo_id FROM work_items WHERE id = $1) ORDER BY e.id`, workItemID)
 	if err != nil {
 		return nil, err
