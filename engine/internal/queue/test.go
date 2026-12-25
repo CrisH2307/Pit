@@ -213,6 +213,12 @@ func turn(ctx context.Context, db *store.Store, workItemID int64, q *policy.Queu
 			if n, ok = states[next.ID]; !ok {
 				return fmt.Errorf("domain.Next returned entry %d, which is not in the list", next.ID)
 			}
+			// An earlier command can still put another pull request in front.
+			earlier, err := store.EarlierCommand(ctx, tx, workItemID, next.Queued)
+			if err != nil {
+				return err
+			}
+			n.ready = !earlier
 		}
 		return nil
 	})

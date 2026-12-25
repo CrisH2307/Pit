@@ -76,6 +76,19 @@ func AnswerCommand(ctx context.Context, tx pgx.Tx, commentID int64, answer strin
 	return nil
 }
 
+// EarlierCommand reports if a command in the repository of an item is not from after the given time and did not run yet.
+// Pit saves the commands of one round together, but runs them in any order. A command that failed three times does not
+// count, so it cannot hold up the queue for long.
+func EarlierCommand(ctx context.Context, tx pgx.Tx, workItemID int64, at time.Time) (found bool, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM commands c
+			JOIN work_items w ON w.id = c.work_item_id
+			JOIN jobs j ON j.work_item_id = c.work_item_id AND j.kind = $3
+			WHERE outcome IS NULL AND c.created_at <= $2 AND j.state IN ('pending', 'running') AND j.attempts < 3
+			  AND w.repo_id = (SELECT repo_id FROM work_items WHERE id = $1))`, workItemID, at, RunCommands).Scan(&found)
+	return found, err
+}
+
 // LastAnswer returns the newest answer, or nothing.
 func (s *Store) LastAnswer(ctx context.Context, workItemID int64) (answer string, err error) {
 	err = s.pool.QueryRow(ctx, `

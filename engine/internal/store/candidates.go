@@ -146,7 +146,7 @@ type Queued struct {
 func Queue(ctx context.Context, tx pgx.Tx, workItemID int64) ([]Queued, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT e.id, e.work_item_id, repair, e.created_at FROM queue_entries e JOIN work_items w ON w.id = e.work_item_id
-		WHERE ended_at IS NULL AND w.repo_id = (SELECT repo_id FROM work_items WHERE id = $1) ORDER BY e.id`, workItemID)
+		WHERE ended_at IS NULL AND w.repo_id = (SELECT repo_id FROM work_items WHERE id = $1) ORDER BY e.created_at, e.id`, workItemID)
 	if err != nil {
 		return nil, err
 	}
