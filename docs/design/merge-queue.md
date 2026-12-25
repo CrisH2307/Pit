@@ -112,7 +112,7 @@ The queue works without it in the order of arrival, so nobody waits for you. Bat
 
 ## What to test on `pit-spike` first
 
-The results are in `docs/adr/0002-test-on-a-branch.md`. All points are done, except the button for an admin.
+The results are in `docs/adr/0002-test-on-a-branch.md`. All points are done.
 
 The first test proved that the App can move a protected `main`. These points are new:
 

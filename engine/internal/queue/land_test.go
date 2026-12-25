@@ -538,12 +538,8 @@ func TestPartlyTested(t *testing.T) {
 	p.hides(pr, "**Merged by Pit**")
 }
 
-// GitHub shows the merge before Pit reads the target branch back.
-func TestTheMergeIsSeenFirst(t *testing.T) {
-	p := start(t)
-	p.approved("Users can log in")
-	pr := p.queued()
-	p.look()
+// mergeSeenFirst lands the pull request, but the answer of GitHub is lost. The webhook of the merge comes first.
+func (p *pit) mergeSeenFirst() {
 	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method != "PATCH" || !strings.Contains(r.URL.Path, "/git/refs/") {
 			return false
@@ -552,15 +548,44 @@ func TestTheMergeIsSeenFirst(t *testing.T) {
 		w.WriteHeader(502)
 		return true
 	})
-	for p.finish("success"); p.fake.Items()[1].State == domain.Open; {
-		if _, err := p.sql.Exec(t.Context(), `UPDATE jobs SET run_after = now() WHERE state = 'pending' AND kind = 'test'`); err != nil {
-			t.Fatal(err)
+	for p.fake.Items()[1].State == domain.Open {
+		if _, err := p.sql.Exec(p.Context(), `UPDATE jobs SET run_after = now() WHERE state = 'pending' AND kind = 'test'`); err != nil {
+			p.Fatal(err)
 		}
-		if _, err := p.tests.Once(t.Context()); err != nil {
-			t.Fatal(err)
+		if _, err := p.tests.Once(p.Context()); err != nil {
+			p.Fatal(err)
 		}
 	}
 	p.sync()
+}
+
+// During the landing, the approver approves a newer text. This landing did not test it, so it does not become active.
+func TestANewerTextIsApprovedDuringTheLanding(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.look()
+	p.finish("success")
+	release := p.holdLanding()
+	p.look()
+	p.edit(1, func(it *domain.Item) { it.Body += " with a phone" })
+	p.say(1, "/pit approve "+p.code(1, "approve"))
+	release()
+	p.mergeSeenFirst()
+	p.shows(1, "**Pit: APPROVED**", "with a phone")
+	p.look()
+	p.shows(pr, "**Merged by Pit**")
+	p.shows(1, "**Pit: APPROVED**", "with a phone")
+}
+
+// GitHub shows the merge before Pit reads the target branch back.
+func TestTheMergeIsSeenFirst(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.look()
+	p.finish("success")
+	p.mergeSeenFirst()
 	p.shows(pr, "**Pit is merging this pull request.**")
 	p.hides(pr, "without the queue")
 	p.look()
