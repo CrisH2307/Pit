@@ -539,6 +539,9 @@ func issueMap(it *item) map[string]any {
 	if it.State == domain.Open {
 		m["state"] = "open"
 	}
+	if it.Rejected {
+		m["state_reason"] = "not_planned"
+	}
 	if it.IsPR {
 		pr := map[string]any{"merged_at": nil}
 		if it.State == domain.Merged {

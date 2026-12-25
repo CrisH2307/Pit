@@ -111,14 +111,14 @@ func TestProposedRules(t *testing.T) {
 	v.Proposal = &store.Proposal{Done: true, Read: []string{"README", "#5"}, Rules: []store.Rule{
 		{Text: long, Source: "README", Quote: "one"}, {Text: "@all ``` two", Source: "#5", Quote: "``` two"}}}
 	text := Text(v)
-	for _, part := range []string{"````\n## Requirements\n\n1. word", "\n   word", "\n2. @all ``` two\n````", "1. README: one\n2. #5: ``` two\n````", "Pit read: `README`, `#5`."} {
+	for _, part := range []string{"````\n## Requirements\n\n1. " + long + "\n2. @all ``` two\n````", "1. README: one\n2. #5: ``` two\n````", "Pit read: `README`, `#5`."} {
 		if !strings.Contains(text, part) {
 			t.Errorf("no %q in:\n%s", part, text)
 		}
 	}
 	// What GitHub makes out of the copied list.
-	html := "<h2>Requirements</h2>\n<ol>\n<li>word<br>\nword</li>\n<li>two</li>\n</ol>"
-	if own, more := domain.OwnClauses(html); !slices.Equal(own, []string{"word word", "two"}) || more {
+	html := "<h2>Requirements</h2>\n<ol>\n<li>one</li>\n<li>two</li>\n</ol>"
+	if own, more := domain.OwnClauses(html); !slices.Equal(own, []string{"one", "two"}) || more {
 		t.Errorf("the copied list gives %q, %v", own, more)
 	}
 	v.HTML = html
@@ -128,5 +128,26 @@ func TestProposedRules(t *testing.T) {
 	v.HTML, v.State = "", domain.Closed
 	if text := Text(v); strings.Contains(text, "Proposed") {
 		t.Errorf("shown on a closed issue:\n%s", text)
+	}
+}
+
+func TestEscape(t *testing.T) {
+	for text, want := range map[string]string{
+		"A total is > 100 dollars.":       "A total is > 100 dollars.",
+		"> 100 dollars need an approval.": `\> 100 dollars need an approval.`,
+		"# is a sign":                     `\# is a sign`,
+		"- 5 degrees":                     `\- 5 degrees`,
+		"2. March is the last day":        `2\. March is the last day`,
+		"__init__ or a__b":                `\_\_init\_\_ or a__b`,
+		"7 years":                         "7 years",
+		"/users/<id> and *name*":          `/users/\<id> and \*name\*`,
+		"user_name stays, _this_ too":     `user_name stays, \_this\_ too`,
+		`a\b ~~c~~`:                       `a\\b \~\~c\~\~`,
+		"`GET /a/<id>` and <b>":           "`GET /a/<id>` and \\<b>",
+		"one ` and <b>":                   "one ` and \\<b>",
+	} {
+		if got := escape(text); got != want {
+			t.Errorf("escape(%q) = %q, want %q", text, got, want)
+		}
 	}
 }

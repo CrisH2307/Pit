@@ -36,6 +36,7 @@ type model struct {
 	answers []ai.Answer
 	asked   []ai.Question
 	err     error
+	during  func()
 }
 
 func (m *model) Ask(_ context.Context, q ai.Question) (ai.Answer, error) {
@@ -47,8 +48,11 @@ func (m *model) Ask(_ context.Context, q ai.Question) (ai.Answer, error) {
 	if len(m.answers) > 1 {
 		m.answers = m.answers[1:]
 	}
-	if a.Output != "" {
-		return a, q.Check(a.Output)
+	if m.during != nil {
+		m.during()
+	}
+	if a.Output != "" && q.Check(a.Output) != nil {
+		return ai.Answer{Reason: "the AI answer did not have the right form", Again: time.Minute}, nil
 	}
 	return a, nil
 }
@@ -270,6 +274,8 @@ func TestOnlyTextsOfApproversAreRead(t *testing.T) {
 	open := p.fake.Open("Still open", false)
 	p.fake.Edit(open, func(it *domain.Item) { it.Author = boss })
 	last := p.closed(boss, "Newer rule", "")
+	rejected := p.closed(boss, "Rejected idea", "Invoices can be changed.")
+	p.fake.Edit(rejected, func(it *domain.Item) { it.Rejected = true })
 	known := p.closed(boss, "Known", "# Requirements\n- Pit knows this.")
 	p.sync()
 	p.fake.Edit(known, func(it *domain.Item) { it.State = domain.Open })
@@ -362,7 +368,7 @@ func TestNoRulesHasAReason(t *testing.T) {
 	}{
 		"nothing found": {[]ai.Answer{{Output: `{"rules": []}`}}, "none, because the AI found no rule in the texts. An approver", 1},
 		"wrong quotes": {[]ai.Answer{{Output: `{"rules": [{"rule": "r", "source": "README", "quote": "This is not there."}]}`}},
-			"none, because the AI gave no rule with a correct quote. An approver", 1},
+			"none yet, because the AI answer did not have the right form. Pit tries", 2},
 		"never":    {[]ai.Answer{{Reason: "the repository is private"}}, "none, because the repository is private. An approver", 1},
 		"tomorrow": {[]ai.Answer{{Reason: "the budget is used up", Again: 5 * time.Hour}}, "none, because the budget is used up, and Pit does not try again today. An approver", 1},
 		"soon": {[]ai.Answer{{Reason: "the AI server is busy", Again: time.Minute}, {Output: answer}},
@@ -380,7 +386,7 @@ func TestNoRulesHasAReason(t *testing.T) {
 			if len(p.ai.asked) != tc.asked {
 				t.Fatalf("asked %d times, want %d", len(p.ai.asked), tc.asked)
 			}
-			if tc.asked == 2 {
+			if name == "soon" {
 				p.shows(n, "1. Invoices are kept for 7 years.")
 			}
 		})
@@ -426,4 +432,77 @@ func TestErrorBetweenTheTwoSteps(t *testing.T) {
 		t.Fatalf("texts: %q", texts)
 	}
 	p.shows(n, "found no rule")
+}
+
+// The list of closed issues comes from the database. GitHub can say something newer.
+func TestIssuesAreCheckedAgain(t *testing.T) {
+	p := start(t)
+	opened, given := p.closed(boss, "Opened again", ""), p.closed(boss, "Of somebody else", "")
+	stays := p.closed(boss, "Stays", "")
+	p.sync()
+	n := p.fake.Open("Our rules", false)
+	p.fake.AddComment(n, boss, "/pit baseline")
+	if err := p.poller.Poll(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	p.fake.Edit(opened, func(it *domain.Item) { it.State = domain.Open })
+	p.fake.Edit(given, func(it *domain.Item) { it.Author = "stranger" })
+	p.work()
+	if names, _ := p.input(); !slices.Equal(names, []string{"README", fmt.Sprint("#", stays)}) {
+		t.Fatalf("read %q", names)
+	}
+}
+
+func TestNewCommandDuringTheAnswer(t *testing.T) {
+	p := start(t)
+	p.sync()
+	n := p.fake.Open("Our rules", false)
+	p.ai.during = func() {
+		p.ai.during = nil
+		p.readme("Another README with a rule.")
+		p.ai.answers = []ai.Answer{{Output: `{"rules": [{"rule": "New.", "source": "README", "quote": "Another README"}]}`}}
+		// What the command does while this job runs.
+		p.exec(`INSERT INTO proposals (work_item_id) SELECT work_item_id FROM proposals`)
+		p.exec(`UPDATE jobs SET wanted_rev = wanted_rev + 1 WHERE kind = 'propose'`)
+	}
+	p.say(n, boss, "/pit baseline")
+	p.shows(n, "1. New.")
+	var rules string
+	if err := p.sql.QueryRow(t.Context(), `SELECT string_agg(rules[1], ' ' ORDER BY id) FROM proposals`).Scan(&rules); err != nil ||
+		rules != "Invoices are kept for 7 years. New." {
+		t.Fatalf("rules %q, %v", rules, err)
+	}
+}
+
+func TestNewCommandDoesNotWaitForTheNextTry(t *testing.T) {
+	p := start(t)
+	p.ai.answers = []ai.Answer{{Reason: "the AI server is busy", Again: time.Hour}, {Output: answer}}
+	p.sync()
+	n := p.fake.Open("Our rules", false)
+	p.say(n, boss, "/pit baseline")
+	p.shows(n, "none yet")
+	p.say(n, boss, "/pit baseline")
+	p.shows(n, "1. Invoices are kept for 7 years.")
+}
+
+func TestNoCallIfNobodyWouldSeeTheRules(t *testing.T) {
+	for name, change := range map[string]func(*domain.Item){
+		"closed":   func(it *domain.Item) { it.State = domain.Closed },
+		"own list": func(it *domain.Item) { it.Body = "# Requirements\n- a" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := start(t)
+			p.ai.answers = []ai.Answer{{Reason: "the AI server is busy", Again: time.Minute}}
+			p.sync()
+			n := p.fake.Open("Our rules", false)
+			p.say(n, boss, "/pit baseline")
+			p.fake.Edit(n, change)
+			p.sync()
+			p.exec(`UPDATE jobs SET run_after = now() WHERE state = 'pending'`)
+			p.work()
+			if len(p.ai.asked) != 1 {
+				t.Fatalf("asked %d times", len(p.ai.asked))
+			}
+		})
+	}
 }

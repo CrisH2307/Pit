@@ -32,7 +32,7 @@ type GitHub interface {
 	Item(ctx context.Context, number int) (domain.Item, error)
 }
 
-// All limits are in characters. Together, the texts are not longer than the longest issue that Pit reads.
+// These limits are in characters, except the number of issues. All texts together are at most as long as one issue can be.
 const (
 	maxAll    = domain.MaxTextLength
 	maxReadme = 10_000
@@ -40,6 +40,9 @@ const (
 	maxIssues = 50
 	minQuote  = 10 // A shorter quote proves nothing.
 )
+
+// readTime is much shorter than the time of a job. If GitHub is slow, Pit uses what it has read until then.
+const readTime = 25 * time.Second
 
 // longestWait is the longest wait after which Pit tries again by itself. Without it, an answer that is always wrong
 // would cost money every day.
@@ -56,7 +59,7 @@ The user message is a JSON object with "sources": the README of the project and 
 
 A good rule says what must stay true for the people who use the product: what is kept and for how long, what is never lost, who may see or do what, what happens to money, limits that others rely on. It is one short sentence that a test can check, and it can be true for years.
 
-Leave out: how to install or develop the project, plans and ideas, finished tasks, bugs, praise, and everything that the sources only ask for or discuss. Never invent a rule. If two sources say different things, use the newer issue, which has the higher number.
+Leave out: how to install or develop the project, plans and ideas, finished tasks, bugs, praise, and everything that the sources only ask for or discuss. Never invent a rule. If two sources say different things, use the newest issue, which has the highest number, and not the README.
 
 Answer with one JSON object and nothing else:
 {"rules": [{"rule": "...", "source": "README", "quote": "..."}]}
@@ -86,9 +89,16 @@ func Run(gh GitHub, db *store.Store, model AI, isApprover func(login string) boo
 		if p == nil || p.Done {
 			return func(pgx.Tx) error { return nil }, nil
 		}
+		snap, err := db.Snapshot(ctx, j.WorkItemID)
+		if err != nil {
+			return nil, err
+		}
+		own, _ := domain.OwnClauses(snap.HTML)
 		var again time.Duration
 		next := false
 		switch {
+		case snap.State != domain.Open || len(own) > 0:
+			p.Reason = "the issue was closed or got its own list before Pit was ready" // Nobody would see the rules.
 		case model == nil:
 			p.Reason = "no AI is set up"
 		case p.Input == "":
@@ -138,7 +148,7 @@ func Run(gh GitHub, db *store.Store, model AI, isApprover func(login string) boo
 // read collects the README and the newest closed issues that an approver opened, until there is no more room. Issues
 // of other people are left out, because everybody can open one in a public repository.
 func read(ctx context.Context, gh GitHub, db *store.Store, workItemID int64, isApprover func(string) bool) (in input, err error) {
-	left := maxAll
+	left, start := maxAll, time.Now()
 	add := func(id, text string, limit int) {
 		if text = short(text, min(limit, left)); text != "" {
 			in.Sources = append(in.Sources, source{id, text})
@@ -157,14 +167,14 @@ func read(ctx context.Context, gh GitHub, db *store.Store, workItemID int64, isA
 	}
 	closed = slices.DeleteFunc(closed, func(c store.Closed) bool { return !isApprover(c.Author) })
 	for _, c := range closed[:min(len(closed), maxIssues)] {
-		if left == 0 {
+		if left == 0 || time.Since(start) > readTime {
 			break
 		}
 		it, err := gh.Item(ctx, c.Number)
 		if err != nil {
 			return in, err
 		}
-		if it.State == domain.Closed && !it.IsPR && isApprover(it.Author) {
+		if it.State == domain.Closed && !it.Rejected && !it.IsPR && isApprover(it.Author) {
 			add(fmt.Sprintf("#%d", c.Number), domain.IssueText(it.Title, it.HTML), maxIssue)
 		}
 	}
@@ -191,30 +201,23 @@ func ask(ctx context.Context, model AI, workItemID int64, text string) (rules []
 	answer, err := model.Ask(ctx, ai.Question{
 		WorkItemID: workItemID,
 		ByApprover: true, // Only an approver can ask for it.
-		Compare:    true, // The calls of one issue are limited per day, and not forever.
+		Compare:    true, // After two wrong answers, Pit may ask again on the next day.
 
 		PromptVersion: promptVersion, Prompt: prompt, Input: text,
-		Check: func(output string) error { _, _, err := parse(output, in); return err },
+		Check: func(output string) error { _, err := parse(output, in); return err },
 	})
 	if err != nil || answer.Reason != "" {
 		return nil, answer.Reason, answer.Again, err
 	}
-	rules, dropped, err := parse(answer.Output, in)
-	switch {
-	case err != nil:
-		return nil, "", 0, err
-	case len(rules) > 0:
-	case dropped > 0:
-		reason = "the AI gave no rule with a correct quote"
-	default:
+	if rules, err = parse(answer.Output, in); err == nil && len(rules) == 0 {
 		reason = "the AI found no rule in the texts"
 	}
-	return rules, reason, 0, nil
+	return rules, reason, 0, err
 }
 
 // parse accepts only the form that the prompt asks for. It drops each rule whose quote is not in its source, word for
-// word.
-func parse(text string, in input) (rules []store.Rule, dropped int, err error) {
+// word. If no rule is left, the whole answer is wrong.
+func parse(text string, in input) (rules []store.Rule, err error) {
 	var f struct {
 		Rules *[]struct {
 			Rule   string `json:"rule"`
@@ -223,10 +226,10 @@ func parse(text string, in input) (rules []store.Rule, dropped int, err error) {
 		} `json:"rules"`
 	}
 	if err := json.Unmarshal([]byte(text), &f, json.RejectUnknownMembers(true)); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if f.Rules == nil {
-		return nil, 0, errors.New("the list is missing")
+		return nil, errors.New("the list is missing")
 	}
 	texts := map[string]string{}
 	for _, s := range in.Sources {
@@ -239,11 +242,13 @@ func parse(text string, in input) (rules []store.Rule, dropped int, err error) {
 		if one.Text == "" || utf8.RuneCountInString(one.Text) > domain.MaxClauseLength ||
 			length < minQuote || length > domain.MaxClauseLength || !strings.Contains(texts[one.Source], one.Quote) ||
 			seen[one.Text] || len(rules) == domain.MaxClauses {
-			dropped++
 			continue
 		}
 		seen[one.Text] = true
 		rules = append(rules, one)
 	}
-	return rules, dropped, nil
+	if len(rules) == 0 && len(*f.Rules) > 0 {
+		return nil, errors.New("no rule has a correct quote")
+	}
+	return rules, nil
 }
