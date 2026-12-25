@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -125,7 +126,8 @@ func TestResult(t *testing.T) {
 			return good(title)
 		}, never, false, "MISSED the clash with #3.1", 14},
 		"busy sometimes": {good, (func(call int) int { return map[bool]int{true: 503}[call%3 == 0] }), true, "the AI server is busy. Next try in 1m0s", 20},
-		"busy":           {good, (func(int) int { return 503 }), false, "", 3},
+		"busy":           {good, (func(int) int { return 503 }), false, "", 31},
+		"too large":      {good, (func(call int) int { return map[int]int{2: 413}[call] }), true, "too large for the AI server (status 413). Next try in 5s", 15},
 		"wrong key":      {good, (func(int) int { return 401 }), false, "", 1},
 		"one error":      {good, (func(call int) int { return map[int]int{1: 500}[call] }), true, "Next try in 5s", 15},
 		"broken":         {good, (func(int) int { return 500 }), false, "No result: 7.", 14},
@@ -149,12 +151,17 @@ func TestSettings(t *testing.T) {
 	if err := os.WriteFile(noAI, []byte(`{"approvers": ["a"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	nobody := filepath.Join(dir, "nobody.json")
+	if err := os.WriteFile(nobody, []byte(`{"approvers": ["a"], "ai": {"address": "http://127.0.0.1:1", "models": [{"name": "m", "answers": ["m"], "input_price": 0, "output_price": 0, "max_output_tokens": 9}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct{ policy, want string }{
-		"not set": {"", "PIT_POLICY_FILE is not set"},
-		"no file": {filepath.Join(dir, "x"), "PIT_POLICY_FILE: "},
-		"no AI":   {noAI, "the policy file has no AI"},
+		"nobody there": {nobody, "the test stopped, because Pit cannot reach the AI server"},
+		"not set":      {"", "PIT_POLICY_FILE is not set"},
+		"no file":      {filepath.Join(dir, "x"), "PIT_POLICY_FILE: "},
+		"no AI":        {noAI, "the policy file has no AI"},
 	} {
-		err := run(t.Context(), func(name string) string { return map[string]string{"PIT_POLICY_FILE": tc.policy}[name] }, &strings.Builder{}, sleep)
+		err := run(t.Context(), func(name string) string { return map[string]string{"PIT_POLICY_FILE": tc.policy}[name] }, &strings.Builder{}, func(context.Context, time.Duration) error { return errors.New("it waits") })
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}

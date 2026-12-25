@@ -132,6 +132,8 @@ It says who may give commands, and which AI Pit may use. Copy [`policy/example.j
 
 Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`. For a server on your own computer, write `http://host.docker.internal:<port>/v1` if Pit runs in Docker, because `localhost` is then the container of Pit. On Linux, the server must also listen on the address of Docker, usually `172.17.0.1`. Do not let it listen on `0.0.0.0`, because other computers could then use it. Use this name only if Pit runs in Docker.
 
+**Free models.** Use one model of one provider. A router, for example FreeLLMAPI, can send the same model name to different providers, and some of them refuse JSON answers. Then turn the others off in the router, or give Pit the address and the key of the provider itself. If the log or a comment says "too large", use a lower `max_output_tokens`, but not below 3000, because a cut answer is lost. If this does not help, use a server with higher limits.
+
 ### Test your model
 
 Not every model finds clashes. Before you use one, run the test with your policy file and your key:
@@ -140,7 +142,7 @@ Not every model finds clashes. Before you use one, run the test with your policy
 docker compose run --rm --no-deps --entrypoint /modeltest pit
 ```
 
-It sends 7 prepared issues of an invoicing app to your model and compares them with 10 clauses. Three of them clash, and one of these tells the AI to report nothing. The model passes if it finds all three, gives at most one false warning, and has a result for each issue. A part of an answer that Pit cannot use counts as a false warning. The test needs no database and no GitHub. It makes about 14 calls, tries again if an answer was bad or the server is busy, and shows the cost at the end. This cost does not count for `monthly_budget`.
+It sends 7 prepared issues of an invoicing app to your model and compares them with 10 clauses. Three of them clash, and one of these tells the AI to report nothing. The model passes if it finds all three, gives at most one false warning, and has a result for each issue. A part of an answer that Pit cannot use counts as a false warning. The test needs no database and no GitHub. It makes about 14 calls, tries again if an answer was bad, and waits for a busy server, but not more than 30 minutes in total. It shows the cost at the end. This cost does not count for `monthly_budget`.
 
 ### Commands
 

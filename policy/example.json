@@ -8,7 +8,7 @@
         "answers": ["example-model", "example-model-2026-01-01"],
         "input_price": 0.15,
         "output_price": 0.60,
-        "max_output_tokens": 2000
+        "max_output_tokens": 4000
       }
     ],
     "monthly_budget": 5,

@@ -42,9 +42,8 @@ type issue struct {
 
 const (
 	maxFalse    = 1
-	goodCalls   = 2 // Pit also gives a model two calls for one text.
-	refusals    = 3 // Free servers are often busy.
-	longestWait = 2 * time.Minute
+	goodCalls   = 2                // Pit also gives a model two calls for one text.
+	longestWait = 30 * time.Minute // for a busy server, in the whole test. Free servers are often busy.
 )
 
 func main() {
@@ -72,11 +71,12 @@ type patient struct {
 	sleep  func(context.Context, time.Duration) error
 	perDay int64 // what Pit may use per day
 	cost   int64
+	waited time.Duration // for a busy server
 	warned bool
 }
 
 func (p *patient) Ask(ctx context.Context, q ai.Question) (ai.Answer, error) {
-	calls, refused := 0, 0
+	calls := 0
 	for {
 		t, err := p.client.Try(ctx, q)
 		p.cost += t.Cost
@@ -95,11 +95,10 @@ func (p *patient) Ask(ctx context.Context, q ai.Question) (ai.Answer, error) {
 		}
 		wait := 5 * time.Second
 		if t.Refused {
-			refused++
-			if refused == refusals || t.Again > longestWait {
+			wait = t.Again
+			if p.waited += wait; !t.Busy || p.waited > longestWait {
 				return ai.Answer{}, fmt.Errorf("the test stopped, because %s", t.Reason)
 			}
-			wait = t.Again
 		} else if calls++; calls == goodCalls {
 			return t.Answer, nil
 		}

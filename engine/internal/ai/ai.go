@@ -32,6 +32,8 @@ const (
 	settingsWait = time.Hour        // The server refused the request, for example because of a wrong key.
 )
 
+const busy = "the AI server is busy"
+
 // Client asks the one model of the policy file.
 type Client struct {
 	Store *store.Store
@@ -123,6 +125,7 @@ func (c *Client) Ask(ctx context.Context, q Question) (Answer, error) {
 type Trial struct {
 	Answer
 	Refused bool  // The server did no work.
+	Busy    bool  // The server can do it later.
 	Cost    int64 // the highest possible one if the real one is not known
 	Highest int64 // what Pit would reserve for this call
 }
@@ -135,7 +138,7 @@ func (c *Client) Try(ctx context.Context, q Question) (Trial, error) {
 		return Trial{}, err
 	}
 	r, again := c.checked(ctx, model, body, q)
-	t := Trial{Answer: Answer{r.Output, r.Reason, again}, Refused: r.Refused, Highest: cost(model, len(body), model.MaxOutputTokens)}
+	t := Trial{Answer: Answer{r.Output, r.Reason, again}, Refused: r.Refused, Busy: r.Reason == busy, Highest: cost(model, len(body), model.MaxOutputTokens)}
 	if r.Cost != nil {
 		t.Cost = *r.Cost
 	} else if !r.Refused {
@@ -204,7 +207,10 @@ func (c *Client) call(ctx context.Context, model policy.Model, body []byte) (r s
 		if seconds, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && seconds > 0 {
 			again = min(time.Duration(seconds)*time.Second, settingsWait)
 		}
-		return store.CallResult{Reason: "the AI server is busy", Refused: true}, max(again, busyWait)
+		return store.CallResult{Reason: busy, Refused: true}, max(again, busyWait)
+	case http.StatusRequestEntityTooLarge:
+		// This is about the text, so it counts as a call. Otherwise Pit would send the same text again and again.
+		return store.CallResult{Reason: "the request was too large for the AI server (status 413)"}, outageWait
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound,
 		http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		// The key, the account or the address is wrong. This has nothing to do with the text.
