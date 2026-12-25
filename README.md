@@ -2,7 +2,7 @@
 
 Pit will check pull requests against approved requirements, warn early when two of them clash, and merge them safely through a queue. It is a GitHub App that you run on your own computer.
 
-**Status: early development.** The first version warns you when a new issue clashes with a requirement that you approved earlier. It does not block or merge anything. The queue comes next. The plan is in [`SPEC.md`](SPEC.md).
+**Status: early development.** The first version warns you when a new issue clashes with a requirement that you approved earlier. Pit does not block or merge anything until you turn on its merge queue, which is new and has not been used in a real project yet. The plan is in [`SPEC.md`](SPEC.md).
 
 ## Set up
 
@@ -24,6 +24,8 @@ cd Pit
 This builds Pit, which takes about 5 minutes the first time, and shows an address. Open it in your browser. The page asks for your repository, for the people who may approve, and for your AI. The section [Policy file](#policy-file) explains the values of the AI. Without an AI, Pit accepts clauses that you write yourself, but it finds no clashes.
 
 Then one click brings you to GitHub, which asks you to create an App. Pit writes its comments as this App. It gets the permission to read and write issues and pull requests, and cannot change code. Pit stores its private key in `~/.pit` and the other settings in `.env`. Never put them into a repository.
+
+The merge queue needs more, see [its guide](docs/merge-queue.md).
 
 At the end, install the App with the button on the page. Choose **Only select repositories** and one repository. Begin with one where mistakes do not matter.
 
@@ -83,7 +85,7 @@ For something that already exists, write `/pit approve <code> baseline`. Its cla
 - To end an active clause, write `/pit retire #12.2 <reason>` on any issue or pull request.
 - If you revert a pull request, its clauses stay active. Retire them yourself.
 
-**Warnings.** Pit asks the AI if the clauses of an issue clash with the active clauses, or with approved clauses of other open issues. It asks when there is a new draft, and again for clauses that become approved or active later. The comment shows each possible clash with both clauses and the reason, and says what was not compared and why. The AI can miss a clash, so Pit never says that all is well. A warning blocks nothing yet. It ends when one of the clauses is retired or replaced, or when an approver accepts a changed text. If it is no problem, an approver writes `/pit dismiss W4 <reason>` on any issue or pull request. The warning then stays dismissed while both clauses have the same words. After the approval of both issues, both issues and the pull requests that name them show it.
+**Warnings.** Pit asks the AI if the clauses of an issue clash with the active clauses, or with approved clauses of other open issues. It asks when there is a new draft, and again for clauses that become approved or active later. The comment shows each possible clash with both clauses and the reason, and says what was not compared and why. The AI can miss a clash, so Pit never says that all is well. A warning blocks only the [merge queue](docs/merge-queue.md), if you use it. It ends when one of the clauses is retired or replaced, or when an approver accepts a changed text. If it is no problem, an approver writes `/pit dismiss W4 <reason>` on any issue or pull request. The warning then stays dismissed while both clauses have the same words. After the approval of both issues, both issues and the pull requests that name them show it.
 
 Pit does not compare pull requests with the clauses yet.
 
@@ -99,7 +101,7 @@ It says who may give commands, and which AI Pit may use. Copy [`policy/example.j
 
 - `approvers`: GitHub names, without `@`. If one of them renames their account, change the file at once, because another person can then take the old name.
 - `ai`: optional. `address` is an OpenAI-compatible server. `models` holds one model with the names that the server may send back (`answers`), the prices in US dollars per million tokens, and the longest answer. `monthly_budget` is in US dollars, 5 if you leave it out. Pit uses at most a tenth of it per day, and at most half of that for issues that people opened who are not approvers. It sends at most 5 different texts per issue and day. For comparisons and `/pit baseline`, it makes at most 20 calls per issue and day. For comparisons, it makes at most 3 if the author is not an approver and nobody has approved the current text. `private_repositories` is described above.
-- `queue`: not ready yet, so leave it out. Pit then only warns.
+- `queue`: optional. With it, Pit merges pull requests after your workflows passed. It needs more permissions and two rules in GitHub, so follow [Turn the merge queue on](docs/merge-queue.md). Without it, Pit only warns.
 
 Put the key of the AI provider alone into a file outside the tested repository, and set `PIT_AI_KEY_FILE` to its path. Leave it out if your server needs no key. The server must accept `max_tokens` and `response_format` with `json_object`. For a server on your own computer, write `http://host.docker.internal:<port>/v1` if Pit runs in Docker, because `localhost` is then the container of Pit. On Linux, the server must also listen on the address of Docker, usually `172.17.0.1`. Do not let it listen on `0.0.0.0`, because other computers could then use it. Use this name only if Pit runs in Docker.
 
@@ -128,7 +130,7 @@ You can write your own cases in the form of [`cases.json`](engine/cmd/modeltest/
 
 ### Commands
 
-An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve`, `retire`, `dismiss` and `baseline` work now, the others come with later versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
+An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve`, `retire`, `dismiss` and `baseline` always work. [The guide of the queue](docs/merge-queue.md#commands) lists the commands for merging. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 
 **Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. A merge into another branch activates no clause.
 
