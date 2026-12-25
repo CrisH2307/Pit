@@ -129,7 +129,7 @@ After most problems, the pull request is out of the queue. Repair the cause, the
 |---|---|
 | A test of the merge with the target branch failed | Open the run that the comment links, and push a correction. To test the same commit again, use the `/pit ack` command of the comment |
 | The result is not reliable | The workflow passed only after somebody started it again. Repair the unstable test |
-| It cannot be merged | There is a text conflict. Merge `main` into the pull request and solve it |
+| It cannot be merged | GitHub sees a text conflict. Merge `main` into the pull request, solve the conflict and push. If Git shows no conflict on your computer, push the merge anyway. GitHub can see a conflict that Git does not see, for example if pull requests contain each other |
 | The workflow did not start | Step 1: the workflow does not run on push, `pit/**` is missing in `branches`, or it has `paths`. Or the name in `workflows` of the policy file is wrong |
 | It was not finished after some minutes | Look at the run. If it only needs more time, use a higher `timeout_minutes` |
 | Does the App have the permission ...? | Step 2 is not done, or the owner has not accepted the new permissions yet |
