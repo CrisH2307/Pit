@@ -6,7 +6,7 @@ Pit will check pull requests against approved requirements, warn early when two 
 
 ## Set up
 
-You need Docker with Compose, Git, and a GitHub repository in your account or in an organization that you own. The commands are for macOS and Linux. On Windows, run them in WSL. Your downloads are then in `/mnt/c/Users/<name>/Downloads`. It takes about 20 minutes.
+You need Docker with Compose, Git, and a GitHub repository in your account or in an organization that you own. With Docker Desktop, open it first, because Docker works only while it runs. The commands are for macOS and Linux. On Windows, run them in WSL. Your downloads are then in `/mnt/c/Users/<name>/Downloads`. It takes about 20 minutes.
 
 **1. Get Pit.**
 
@@ -60,7 +60,7 @@ END
 chmod 600 .env
 ```
 
-Leave out the last line of the settings if your AI needs no key. The path `/config` is your folder `~/.pit`, as Pit sees it.
+Leave out the last line of the settings if your AI needs no key, or if you use no AI. If port 5432 is in use on your computer, for example by another Postgres, add the line `PIT_DB_PORT=5433`. The path `/config` is your folder `~/.pit`, as Pit sees it.
 
 Do this only once. To change a setting later, edit `.env`. The database keeps its first password, so a new one locks Pit out.
 
@@ -70,10 +70,10 @@ Do this only once. To change a setting later, edit `.env`. The database keeps it
 docker compose build
 docker compose run --rm --no-deps --entrypoint /modeltest pit
 docker compose up -d
-docker compose logs pit
+docker compose logs -f pit
 ```
 
-The second command checks if your AI model finds clashes, see [Test your model](#test-your-model). Skip it without an AI. If all is well, the log says `engine started` and shows no `ERROR` in the next minute. Otherwise, the error names what is wrong. Change it and run `docker compose up -d --force-recreate` again. If port 5432 is in use on your computer, add `PIT_DB_PORT=5433` to `.env`.
+The first build takes about 5 minutes. The second command checks if your AI model finds clashes, see [Test your model](#test-your-model). Skip it without an AI. If all is well, the log says `engine started` and shows no `ERROR` in the next minute. Press Ctrl+C to stop watching. Pit continues to run. If there is an error, in the log or from Docker itself, it names what is wrong. Press Ctrl+C, correct it, run `docker compose up -d --force-recreate`, and look at the log again.
 
 **6. Write down what already exists.** This step matters most. Pit only knows clauses that somebody approved, so on the first day it can find no clash. Open an issue for each important rule of your product, with a list like this:
 
@@ -90,13 +90,13 @@ Pit answers in about a minute with a comment that shows two commands. Copy the o
 
 **Later**
 
-- Stop: `docker compose down`. The data stays. With `-v`, Docker also deletes the database with all approvals.
+- Stop: `docker compose down`. The data stays. With `-v`, Docker also deletes the database with all approvals. If you start again after that, Pit also replaces its old comments, and reads an old issue only after somebody edits it or opens it again.
 - New version: `git pull`, then `docker compose up -d --build`.
 - After a change in `~/.pit`: `docker compose restart pit`. After a change in `.env`: `docker compose up -d`.
 
 ## How it works
 
-The engine copies the issues and pull requests into its database and looks for changes every minute. It keeps one comment on each issue and pull request that is new or changes after the first start. On an issue, it shows a draft of the requirements. On a pull request, it shows the linked requirement. Run only one Pit per repository: two of them with separate databases would overwrite each other's comment.
+The engine copies the issues and pull requests into its database and looks for changes every minute. It keeps one comment on each issue and pull request that is new or changes after the first start. If there is an old comment by the same App, Pit updates that too. On an issue, it shows a draft of the requirements. On a pull request, it shows the linked requirement. Run only one Pit per repository: two of them with separate databases would overwrite each other's comment.
 
 **Drafts.** Pit reads each issue that is new, edited or opened again after the first start, and shows its requirements as numbered clauses (`#12.1`, `#12.2`), with questions about what is missing. Nothing in a draft counts before an approver accepts it. There are two ways to get a draft:
 
