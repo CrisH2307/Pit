@@ -59,7 +59,7 @@ func New(rules policy.AI, key string, private func(context.Context) (bool, error
 type Question struct {
 	WorkItemID    int64
 	ByApprover    bool // The question uses the budget of the approvers.
-	Compare       bool // It compares clauses. Otherwise it drafts them.
+	Compare       bool // It compares clauses or proposes rules. Otherwise it drafts them.
 	PromptVersion string
 	Prompt        string                    // Pit's own words
 	Input         string                    // text from people, which can hold anything
