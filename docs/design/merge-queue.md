@@ -1,6 +1,6 @@
 # The merge queue (v0.3)
 
-Status: waits for approval. This is points 3 and 4 of `docs/design/second-review.md`. Better warnings (v0.2) come first, so nothing here blocks them.
+Status: approved on 2026-12-25 with the recommended choices A, B and C. This is points 3 and 4 of `docs/design/second-review.md`. Better warnings (v0.2) come first, so nothing here blocks them.
 
 ## Goal
 
