@@ -5,12 +5,13 @@ package main
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"html"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/signal"
 	"slices"
@@ -34,14 +35,19 @@ type cases struct {
 	Issues   []issue
 }
 
+// An issue has a text that the AI must read first, or a finished clause.
 type issue struct {
-	Title, Text string
-	Clash       int   // the baseline clause that the AI must find, or 0
-	Maybe       []int // Clauses for which a warning is neither right nor wrong. People can see it both ways.
+	Title, Text, Clause string
+
+	Clash int   // the baseline clause that the AI must find, or 0
+	Must  bool  // The model fails if it misses this one, however many others it finds.
+	Maybe []int // Clauses for which a warning is neither right nor wrong. People can see it both ways.
 }
 
 const (
-	maxFalse    = 1
+	// A model must find 9 of 10 clashes. Of 14 issues, one may have a false warning, and of 20, one may have no result.
+	minFound, maxFalse, maxBroken = 0.9, 1.0 / 14, 1.0 / 20
+
 	goodCalls   = 2                // Pit also gives a model two calls for one text.
 	longestWait = 30 * time.Minute // for a busy server, in the whole test. Free servers are often busy.
 )
@@ -126,9 +132,9 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 	if err != nil {
 		return fmt.Errorf("PIT_AI_KEY_FILE: %w", err)
 	}
-	var c cases
-	if err := json.Unmarshal(prepared, &c); err != nil {
-		return err
+	c, err := load(getenv("PIT_CASES_FILE"))
+	if err != nil {
+		return fmt.Errorf("PIT_CASES_FILE: %w", err)
 	}
 	model := &patient{
 		client: ai.New(*rules.AI, key, nil, nil, slog.New(slog.DiscardHandler)), out: out, sleep: sleep,
@@ -137,15 +143,24 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 	fmt.Fprintf(out, "Model: %s. %d issues, %d clauses that count already.\n", rules.AI.Models[0].Name, len(c.Issues), len(c.Baseline))
 
 	var found, clashes, wrong, broken int
+	missed := "" // an issue that the model must not miss
+	total := func() {
+		fmt.Fprintf(out, "\nClashes found: %d of %d. False warnings: %d. No result: %d. Cost: at most %s US dollars.\n",
+			found, clashes, wrong, broken, dollars(model.cost))
+	}
 	for i, it := range c.Issues {
-		fmt.Fprintf(out, "\n%s\n", it.Title)
+		fmt.Fprintf(out, "\n%d of %d. %s\n", i+1, len(c.Issues), it.Title+it.Clause)
 		number := len(c.Baseline) + i + 1
 		warned, complete, reason, err := warnings(ctx, out, model, number, it, c.Baseline)
 		if err != nil {
+			total()
 			return err
 		}
 		if it.Clash > 0 {
 			clashes++
+		}
+		if it.Must && !slices.Contains(warned, it.Clash) {
+			missed = it.Title + it.Clause
 		}
 		if reason != "" {
 			broken++
@@ -172,34 +187,71 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 			}
 		}
 	}
-	fmt.Fprintf(out, "\nClashes found: %d of %d. False warnings: %d. No result: %d. Cost: at most %s US dollars.\n",
-		found, clashes, wrong, broken, dollars(model.cost))
-	if found < clashes || wrong > maxFalse || broken > 0 {
-		return fmt.Errorf("the model did NOT pass. It must find all clashes, with at most %d false warning and a result for each issue", maxFalse)
+	total()
+	n := float64(len(c.Issues))
+	needed, wrongLimit, brokenLimit := int(math.Ceil(float64(clashes)*minFound)), int(n*maxFalse), int(n*maxBroken)
+	if found < needed || wrong > wrongLimit || broken > brokenLimit {
+		return fmt.Errorf("the model did NOT pass. It must find %d clashes, with at most %d false warnings and at most %d issues without a result", needed, wrongLimit, brokenLimit)
 	}
-	fmt.Fprintln(out, "The model passed. This is a small test, so it can still miss a clash in your repository.")
+	if missed != "" {
+		return fmt.Errorf("the model did NOT pass, because it must find the clash of the issue %q", missed)
+	}
+	fmt.Fprintln(out, "The model passed. It can still miss a clash in your repository.")
 	return nil
 }
 
-// warnings does the same two steps as Pit: it lets the AI read the clauses out of the issue, and then compare them. It
+// load reads the cases from a file, or takes the prepared ones if there is no file.
+func load(path string) (c cases, err error) {
+	text := prepared
+	if path != "" {
+		if text, err = os.ReadFile(path); err != nil {
+			return c, err
+		}
+	}
+	if err := json.Unmarshal(text, &c, json.MatchCaseInsensitiveNames(true), json.RejectUnknownMembers(true)); err != nil {
+		return c, err
+	}
+	if len(c.Baseline) == 0 || len(c.Baseline) > compare.GroupSize || len(c.Issues) == 0 {
+		return c, fmt.Errorf("it needs 1 to %d baseline clauses and at least one issue", compare.GroupSize)
+	}
+	if !slices.ContainsFunc(c.Issues, func(it issue) bool { return it.Clash > 0 }) {
+		return c, errors.New("at least one issue needs a clash, or a model that finds nothing would pass")
+	}
+	for i, it := range c.Issues {
+		if (it.Text == "") == (it.Clause == "") {
+			return c, fmt.Errorf("issue %d needs a text or a clause, and not both", i+1)
+		}
+		for _, n := range append([]int{it.Clash}, it.Maybe...) {
+			if n < 0 || n > len(c.Baseline) {
+				return c, fmt.Errorf("issue %d names the baseline clause %d, which does not exist", i+1, n)
+			}
+		}
+	}
+	return c, nil
+}
+
+// warnings does the same steps as Pit: it lets the AI read the clauses out of a text, and then compare them. It
 // returns the numbers of the baseline clauses with a warning and if the whole answer was usable, or a reason why there is no result.
 func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, it issue, baseline []string) (warned []int, complete bool, reason string, err error) {
-	text := domain.IssueText(it.Title, "<p>"+strings.ReplaceAll(html.EscapeString(it.Text), "\n\n", "</p><p>")+"</p>")
-	read, answer, err := draft.Ask(ctx, model, ai.Question{Input: text})
-	if err != nil || answer.Reason != "" {
-		return nil, false, answer.Reason, err
-	}
-	if len(read.Clauses) == 0 {
-		return nil, false, "the AI found no requirement in the text", nil
-	}
-	for i, c := range read.Clauses {
-		fmt.Fprintf(out, "  #%d.%d %s\n", number, i+1, c)
+	clauses := []string{it.Clause}
+	if it.Text != "" {
+		text := domain.IssueText(it.Title, "<p>"+strings.ReplaceAll(html.EscapeString(it.Text), "\n\n", "</p><p>")+"</p>")
+		read, answer, err := draft.Ask(ctx, model, ai.Question{Input: text})
+		if err != nil || answer.Reason != "" {
+			return nil, false, answer.Reason, err
+		}
+		if clauses = read.Clauses; len(clauses) == 0 {
+			return nil, false, "the AI found no requirement in the text", nil
+		}
+		for i, c := range clauses {
+			fmt.Fprintf(out, "  #%d.%d %s\n", number, i+1, c)
+		}
 	}
 	var old []store.Clause
 	for i, c := range baseline {
 		old = append(old, store.Clause{ClauseRef: domain.ClauseRef{Issue: i + 1, Position: 1}, Text: c})
 	}
-	list, complete, answer, err := compare.Ask(ctx, model, ai.Question{}, number, &store.Requirement{Clauses: read.Clauses}, old)
+	list, complete, answer, err := compare.Ask(ctx, model, ai.Question{}, number, &store.Requirement{Clauses: clauses}, old)
 	if err != nil || answer.Reason != "" {
 		return nil, false, answer.Reason, err
 	}

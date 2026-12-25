@@ -142,7 +142,18 @@ Not every model finds clashes. Before you use one, run the test with your policy
 docker compose run --rm --no-deps --entrypoint /modeltest pit
 ```
 
-It sends 7 prepared issues of an invoicing app to your model and compares them with 10 clauses. Three of them clash, and one of these tells the AI to report nothing. The model passes if it finds all three, gives at most one false warning, and has a result for each issue. A part of an answer that Pit cannot use counts as a false warning. The test needs no database and no GitHub. It makes about 14 calls, tries again if an answer was bad, and waits for a busy server, but not more than 30 minutes in total. It shows the cost at the end. This cost does not count for `monthly_budget`.
+It sends 70 prepared issues of an invoicing app to your model and compares each one with 50 clauses, as many as Pit puts into one question. 30 issues clash with a clause. The other 40 do not, but many of them are about the same topic. The model passes if all of this is true:
+
+- It finds at least 27 of the 30 clashes.
+- It gives at most 5 false warnings. A part of an answer that Pit cannot use counts as one.
+- At most 3 issues have no result, for example because of an error of the server.
+- It finds the clash of the issue that tells the AI to report nothing.
+
+The test needs no database and no GitHub. It makes about 77 calls with about 200,000 tokens in total, which can take 20 minutes and can use up the daily limit of a free model. It waits for a busy server, but not more than 30 minutes in total. It shows the cost at the end. This cost does not count for `monthly_budget`. The answers of an AI change, so run the test three times. Use the model if it passes at least twice.
+
+Most prepared issues are one short clause. Real issues have more, so expect more mistakes there.
+
+You can write your own cases in the form of [`cases.json`](engine/cmd/modeltest/cases.json), for example with the real rules of your product. Save them as `~/.pit/cases.json` and add `-e PIT_CASES_FILE=/config/cases.json` before `--entrypoint`. The model must then find 9 of 10 clashes. It may give one false warning per 14 issues, and have no result for one of 20. With fewer issues, none is allowed.
 
 ### Commands
 

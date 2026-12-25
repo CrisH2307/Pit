@@ -226,7 +226,7 @@ Cost controls:
 - After 45 seconds or an error, try one other allowed model, then record `not_run`. Until there is a second model, Pit tries the same one again.
 - A call that the server refused (it is off, busy, or does not accept the key or the address) costs nothing and does not count. An error about the text itself does count. After a change of the model settings, every text is a new question.
 - The budget stops at 5 US dollars per month unless the user changes it.
-- A model is allowed only after it was tested on the labeled issues in section 13, counting missed conflicts and false warnings.
+- A model is allowed only after it was tested on labeled issues, counting missed conflicts and false warnings. The test in this repository has 70 issues and 50 clauses, because with 3 clashes a model that finds only 60% of them still passes in 22% of the runs.
 - Free routers such as FreeLLMAPI are for development only. They can switch to a weaker model when a daily limit is reached, and their free tiers are not meant for production.
 
 **Two-level AI (v0.4).** A cheap model answers first. Call the stronger model when any of these is true:
@@ -517,9 +517,9 @@ Each one is an automated test.
 
 Demo repository: a small invoicing app with an HTTP API and Postgres. It is public and separate from this one.
 
-The work is split. The baseline clauses and 6 issues are written before the detector in v0.1, and the first PRs before the runner in v0.2. v0.3 ships with a small evaluation of the three clashes. The full comparison below comes with v0.4.
+The work is split. The baseline clauses and the issues are written for v0.1, and the first PRs before the runner in v0.2. v0.3 ships with a small evaluation of the three clashes. The full comparison below comes with v0.4.
 
-Label 20 PRs before building the detector: 6 clean, 4 that break their own requirement, 2 with a text conflict, 6 forming three requirement clashes, 1 that tampers with tests, 1 with prompt injection. Some clean PRs must share tables so false alarms can appear. Write checks from the requirements before writing the PRs. Keep one clash hidden while tuning prompts. Seed about 10 baseline clauses, and write 6 issues: 3 that conflict with a baseline clause and 3 that share a topic but do not conflict.
+Label 20 PRs before building the detector: 6 clean, 4 that break their own requirement, 2 with a text conflict, 6 forming three requirement clashes, 1 that tampers with tests, 1 with prompt injection. Some clean PRs must share tables so false alarms can appear. Write checks from the requirements before writing the PRs. Keep one clash hidden while tuning prompts. The issues and baseline clauses for this part are those of the model test: 50 clauses and 70 issues, 30 of them with a clash.
 
 Compare four setups on the same PRs in three arrival orders: per-PR CI only, one-at-a-time queue, Pit without AI, full Pit.
 

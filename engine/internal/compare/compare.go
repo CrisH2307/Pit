@@ -22,7 +22,7 @@ type AI interface {
 }
 
 const (
-	groupSize  = 50 // old clauses in one question
+	GroupSize  = 50 // old clauses in one question
 	maxClashes = 10 // in one answer
 	maxWhy     = 300
 )
@@ -78,7 +78,7 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 		if err != nil {
 			return nil, err
 		}
-		r, group := c.Requirement, c.Left[:min(len(c.Left), groupSize)]
+		r, group := c.Requirement, c.Left[:min(len(c.Left), GroupSize)]
 		answer := ai.Answer{Reason: "no AI is set up"}
 		var clashes []store.Clash
 		var complete bool
