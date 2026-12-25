@@ -90,7 +90,7 @@
     {"clause": "An admin can write an internal note about a customer."},
     {"clause": "The PDF of an invoice shows the logo of the company."},
     {"clause": "A user can see when they logged in the last time."},
-    {"clause": "A customer can ask the app to send them a copy of one of their invoices by email."},
+    {"clause": "A customer can ask the app to send them a copy of one of their invoices by email.", "maybe": [43]},
     {"clause": "If a sent invoice is wrong, an employee creates a credit note for it and then a new invoice."},
     {"clause": "The app deletes an invoice 8 years after its creation.", "maybe": [2]},
     {"clause": "A customer can write a message to support from every page."},
