@@ -23,7 +23,7 @@ A project turns the queue on by naming its workflows in the policy file. Without
 | # | Choice | My recommendation | Why, and what it costs |
 |---|---|---|---|
 | A | May an admin still merge with GitHub's button in an emergency? | Yes. The rule for `main` lets admins pass "for pull requests only" | Pit runs on somebody's laptop. If only Pit can merge and the laptop is off, nobody can ship. The cost: such a merge was not tested by Pit. Pit sees it, names it in the comment, and tests the next one on top of it |
-| B | Which changed files need an extra yes (`/pit ack`)? | `.github/` always, and the files that the project lists | These files decide what the tests are, so a change could make them weaker without anybody seeing it. If GitHub does not let Pit land changes of a workflow, an admin merges them (see the test below). The approved plan also said dependencies. I would not hold these by default, because then every update of a package needs a person. A project can add them to the list |
+| B | Which changed files need an extra yes (`/pit ack`)? | `.github/` always, and the files that the project lists | These files decide what the tests are, so a change could make them weaker without anybody seeing it. Pit can land a change of a workflow (see the test below). The approved plan also said dependencies. I would not hold these by default, because then every update of a package needs a person. A project can add them to the list |
 | C | Can a pull request without a requirement enter the queue? | Yes, but only with `/pit ack` | The spec blocks it. Then somebody who fixes a typo must first write an issue and approve it. People would turn the queue off |
 
 One new GitHub permission: read the runs of GitHub Actions (`actions: read`). The queue also needs the permission to write code, as planned from the start. No new dependency and no new secret.
@@ -86,7 +86,7 @@ The steps are the ones of section 3.3 of the spec:
 
 1. Pit reads `main`, the pull request, the text of its requirements, the runs and the policy file again. If only `main` or the policy file changed, it makes a new merge commit and tests that. If something changed that the approver has not seen, the pull request leaves the queue.
 2. In one transaction, Pit checks the warnings, comparisons and approvals again and saves what it is going to do.
-3. Pit moves `main` with `force=false`. GitHub refuses this if `main` moved in the meantime.
+3. Pit moves `main` with `force=false`. GitHub refuses this if `main` moved in the meantime. If GitHub refuses it although `main` did not move, Pit waits a few seconds and tries again, at most five times.
 4. Pit reads `main` back, saves the landing, makes the new clauses active, and deletes the branch.
 
 If Pit stops at any point, it reads `main` first when it starts again. The table in `docs/adr/0001-landing.md` says what each case means. Pit remembers the name of each branch before it creates it, so it can always clean up. It never deletes a branch that is not in its own list.
@@ -112,11 +112,13 @@ The queue works without it in the order of arrival, so nobody waits for you. Bat
 
 ## What to test on `pit-spike` first
 
+The results are in `docs/adr/0002-test-on-a-branch.md`. All points are done, except the button for an admin.
+
 The first test proved that the App can move a protected `main`. These points are new:
 
 1. The way over the temporary branch: no run starts there, the workflow starts once on `pit/...`, and the commit lands
 2. How fast the run appears, and what its fields say
-3. **A pull request that changes a workflow.** The App has no permission for workflow files, and GitHub's guide does not say what happens. It could also accept the branch and refuse only the landing. Until we know this, Pit refuses such a pull request at the start, and an admin merges it with the button (choice A)
+3. **A pull request that changes a workflow.** The App has no permission for workflow files, and GitHub's guide does not say what happens. It could also accept the branch and refuse only the landing
 4. The button is blocked for normal people, and works for an admin
 5. A lost answer while landing, and then the same request again
 
