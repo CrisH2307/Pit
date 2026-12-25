@@ -231,6 +231,9 @@ func (c *Client) send(ctx context.Context, auth, method, path string, in, out an
 	case *page:
 		*out = page(clean(strings.ToValidUTF8(string(data), "?")))
 	default:
+		if res.StatusCode == http.StatusNoContent {
+			break
+		}
 		if err := json.Unmarshal(data, out); err != nil {
 			return nil, fmt.Errorf("GitHub sent an answer that Pit cannot read: %w", err)
 		}
@@ -264,6 +267,8 @@ func check(res *http.Response, body []byte) error {
 		return errors.Join(errSignIn, err)
 	case http.StatusForbidden:
 		return errors.Join(ErrForbidden, err)
+	case http.StatusConflict:
+		return errors.Join(errConflictAnswer, err)
 	}
 	return err
 }

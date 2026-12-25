@@ -79,6 +79,7 @@ type Server struct {
 	Readme  atomic.Pointer[string] // the Markdown of the README. Nil: there is none
 
 	mu     sync.Mutex
+	repo   gitState
 	now    time.Time
 	items  map[int]*item
 	next   int
@@ -95,7 +96,7 @@ type Server struct {
 
 // New starts a server. Its clock is far ahead of the local one.
 func New(t *testing.T) *Server {
-	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}, tokens: map[string]bool{}, bot: Bot}
+	s := &Server{now: time.Date(2031, 5, 1, 12, 0, 0, 0, time.UTC), items: map[int]*item{}, tokens: map[string]bool{}, bot: Bot, repo: newGit()}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
@@ -401,6 +402,7 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(w, 404, map[string]any{"message": "Not Found"})
 	}))
+	s.handleGit(mux)
 	mux.ServeHTTP(w, r)
 }
 

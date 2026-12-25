@@ -77,6 +77,9 @@ func check(c store.Candidate, q *policy.Queue) (f facts, missing, waiting []stri
 			}
 		}
 	}
+	if c.Failed {
+		f.Accept = append(f.Accept, accept{Text: "The tests of this commit failed before, or passed only at a second try."})
+	}
 	if len(c.Links) == 0 {
 		f.Accept = append(f.Accept, accept{Text: "It names no requirement."})
 	}

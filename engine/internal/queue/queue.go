@@ -20,12 +20,15 @@ import (
 
 // State is what the queue says about an open pull request.
 type State struct {
-	Since   time.Time // when an approver queued it. Zero: it is not in the queue.
-	Changed bool      // It was in the queue, but then something changed.
-	Missing []string  // what somebody must repair
-	Waiting []string  // what Pit still does
-	Accept  []string  // what an approver must accept
-	Code    string    // for the command. Empty if something is missing, if Pit is not ready, or if it is in the queue.
+	Since   time.Time   // when an approver queued it. Zero: it is not in the queue.
+	Left    string      // why it is not in the queue any more: a result of an entry, or empty
+	Reason  string      // more about that, in Pit's own words
+	URL     string      // the run that decided
+	Test    *store.Test // Nil: it waits for its turn.
+	Missing []string    // what somebody must repair
+	Waiting []string    // what Pit still does
+	Accept  []string    // what an approver must accept
+	Code    string      // for the command. Empty if something is missing, if Pit is not ready, or if it is in the queue.
 
 	Item  domain.Item // what these facts are about
 	entry int64
@@ -58,17 +61,23 @@ func Look(ctx context.Context, tx pgx.Tx, workItemID int64, q *policy.Queue) (*S
 		}
 		if c.State == domain.Open && len(missing) == 0 && seen.covers(now) {
 			s.Since, s.entry = e.At, e.ID
-			return s, nil
+			t, err := store.OpenTest(ctx, tx, workItemID)
+			if err == nil && t != nil && t.EntryID == e.ID {
+				s.Test = t
+			}
+			return s, err
 		}
 		if err := store.EndEntry(ctx, tx, e.ID, store.EntryChanged, "", ""); err != nil {
 			return nil, err
 		}
-		e.Result = store.EntryChanged
+		e.Result, e.Reason, e.URL = store.EntryChanged, "", ""
 	}
 	if c.State != domain.Open {
 		return nil, nil
 	}
-	s.Changed = e != nil && e.Result == store.EntryChanged
+	if e != nil {
+		s.Left, s.Reason, s.URL = e.Result, e.Reason, e.URL
+	}
 	if c.Pull == nil {
 		if err := store.RequestFiles(ctx, tx, workItemID); err != nil {
 			return nil, err

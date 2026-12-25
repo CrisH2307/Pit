@@ -96,6 +96,11 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 	} else if err != nil {
 		return fmt.Errorf("ask for new comments: %w", err)
 	}
+	if err := db.ContinueQueue(ctx); ctx.Err() != nil {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("continue the queue: %w", err)
+	}
 	var model draft.AI // stays nil without an AI
 	if rules.AI != nil {
 		model = ai.New(*rules.AI, aiKey, gh.IsPrivate, db, log)
@@ -137,6 +142,12 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 		},
 	}
 	parts.Go(func() { drafts.Run(ctx) })
+	// The tests have their own runner too. A step can take many requests. With one runner, no two steps run at once.
+	tests := &jobs.Runner{
+		Store: db, Log: log, Idle: time.Second,
+		Handlers: map[store.Kind]jobs.Handler{store.RunTest: queue.Test(gh, db, rules.Queue), store.CleanUp: queue.Clean(gh, db)},
+	}
+	parts.Go(func() { tests.Run(ctx) })
 	if secret := getenv("PIT_WEBHOOK_SECRET"); secret != "" {
 		hook := &intake.Webhook{Store: db, Repo: gh.Repo(), Secret: secret, Log: log}
 		parts.Go(func() {
