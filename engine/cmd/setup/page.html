@@ -28,7 +28,7 @@ form:not(:has(#ai:checked)) .ai { display: none; }
 {{with .Error}}<p class="error" role="alert"><strong>Not done yet.</strong> {{.}}</p>{{end}}
 
 {{with .Form}}
-<p>Pit creates its own GitHub App and writes its settings into the folder <code>~/.pit</code> on this computer. Nothing is sent before you click on the next page.</p>
+<p>Pit creates its own GitHub App and writes its settings on this computer. Nothing is sent before you click on the next page.</p>
 <form method="post" autocomplete="off">
 <fieldset>
 <legend>Repository</legend>
@@ -38,7 +38,7 @@ form:not(:has(#ai:checked)) .ai { display: none; }
 <label class="tick"><input type="checkbox" name="organization" {{if .Organization}}checked{{end}}>
 <span>It belongs to an organization, and not to my own account.</span></label>
 <label>Who may approve requirements?
-<small>GitHub names with a space between them, for example your own name.</small>
+<small>Your own GitHub name, and the names of others with a space between them.</small>
 <input name="approvers" value="{{.Approvers}}" required spellcheck="false" autocapitalize="off"></label>
 <label class="tick"><input type="checkbox" name="readme" {{if .Readme}}checked{{end}}>
 <span>The repository is private, and Pit may read its files.
@@ -58,7 +58,7 @@ form:not(:has(#ai:checked)) .ai { display: none; }
 <div class="two">
 <label>Model
 <input name="model" value="{{.Model}}" spellcheck="false" autocapitalize="off"></label>
-<label>Its name in the answers
+<label>Model name in its answers
 <input name="answers" value="{{.Answers}}" placeholder="the same" spellcheck="false" autocapitalize="off"></label>
 <label>Price of the input
 <small>US dollars per million tokens</small>
@@ -70,7 +70,7 @@ form:not(:has(#ai:checked)) .ai { display: none; }
 <small>US dollars per month</small>
 <input name="budget" value="{{.Budget}}" inputmode="decimal"></label>
 <label>Longest answer
-<small>Tokens, not below 3000</small>
+<small>Tokens. Below 3000, answers can be cut and lost.</small>
 <input name="max_output" value="{{.MaxOutput}}" inputmode="numeric"></label>
 </div>
 <label class="tick"><input type="checkbox" name="private" {{if .Private}}checked{{end}}>
@@ -93,7 +93,7 @@ form:not(:has(#ai:checked)) .ai { display: none; }
 {{end}}
 
 {{with .Finished}}
-<p>The App exists, and its key and all settings are in <code>~/.pit</code>. Two steps are left:</p>
+<p>The App exists, and its key and your policy file are in <code>~/.pit</code>. Two steps are left:</p>
 <p><strong>1.</strong> Install the App. Choose <strong>Only select repositories</strong> and then <strong>{{.Repo}}</strong>.</p>
 <p><a class="button" href="{{.Install}}">Install the App on GitHub</a></p>
 <p><strong>2.</strong> Go back to the terminal. It shows the commands that start Pit.</p>

@@ -290,7 +290,7 @@ func (f form) policy() ([]byte, error) {
 		return nil, err
 	}
 	if _, err := policy.Parse(data); err != nil {
-		return nil, fmt.Errorf("This does not work: %w.", err)
+		return nil, fmt.Errorf("The policy file would not work. %w.", err)
 	}
 	return data, nil
 }
@@ -338,7 +338,7 @@ func (s *setup) created(w http.ResponseWriter, r *http.Request) {
 		if !strings.EqualFold(a.Owner.Login, s.form.owner()) {
 			s.state = ""
 			show(w, http.StatusConflict, view{Error: fmt.Sprintf("GitHub created the App %s for %s, but the repository belongs to %s. "+
-				"Delete this App on GitHub, open the address from the terminal, and set the tick for an organization correctly.",
+				"Delete this App on GitHub, open the address from the terminal, and check the tick at \"It belongs to an organization\".",
 				a.Slug, a.Owner.Login, s.form.owner())})
 			return
 		}
