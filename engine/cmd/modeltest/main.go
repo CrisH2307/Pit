@@ -50,7 +50,7 @@ const (
 	minFound, maxFalse, maxBroken = 0.9, 1.0 / 14, 1.0 / 20
 
 	goodCalls   = 2                // Pit also gives a model two calls for one text.
-	longestWait = 30 * time.Minute // for a busy server, in the whole test. Free servers are often busy.
+	longestWait = 30 * time.Minute // for a busy server, in the whole test with one question per issue. Free servers are often busy.
 )
 
 func main() {
@@ -73,13 +73,14 @@ func sleep(ctx context.Context, d time.Duration) error {
 
 // patient asks again if there is no good answer, and adds up the costs.
 type patient struct {
-	client *ai.Client
-	out    io.Writer
-	sleep  func(context.Context, time.Duration) error
-	perDay int64 // what Pit may use per day
-	cost   int64
-	waited time.Duration // for a busy server
-	warned bool
+	client  *ai.Client
+	out     io.Writer
+	sleep   func(context.Context, time.Duration) error
+	perDay  int64 // what Pit may use per day
+	cost    int64
+	waited  time.Duration // for a busy server
+	longest time.Duration
+	warned  bool
 }
 
 func (p *patient) Ask(ctx context.Context, q ai.Question) (ai.Answer, error) {
@@ -103,7 +104,7 @@ func (p *patient) Ask(ctx context.Context, q ai.Question) (ai.Answer, error) {
 		wait := 5 * time.Second
 		if t.Refused {
 			wait = t.Again
-			if p.waited += wait; !t.Busy || p.waited > longestWait {
+			if p.waited += wait; !t.Busy || p.waited > p.longest {
 				return ai.Answer{}, fmt.Errorf("the test stopped, because %s", t.Reason)
 			}
 		} else if calls++; calls == goodCalls {
@@ -147,9 +148,11 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 		client: ai.New(*rules.AI, key, nil, nil, slog.New(slog.DiscardHandler)), out: out, sleep: sleep,
 		perDay: int64(min(*rules.AI.MonthlyBudget*1e6, 1e12)) / 10,
 	}
+	questions := (len(c.Baseline) + size - 1) / size
+	model.longest = longestWait * time.Duration(questions)
 	fmt.Fprintf(out, "Model: %s. %d issues, %d clauses that count already.\n", rules.AI.Models[0].Name, len(c.Issues), len(c.Baseline))
-	if size < len(c.Baseline) {
-		fmt.Fprintf(out, "Each question has at most %d of these clauses, so an issue needs %d questions.\n", size, (len(c.Baseline)+size-1)/size)
+	if questions > 1 {
+		fmt.Fprintf(out, "Each question has at most %d of these clauses, so an issue needs %d questions. Failures count per question.\n", size, questions)
 	}
 
 	var found, clashes, wrong, broken int
@@ -161,7 +164,7 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 	for i, it := range c.Issues {
 		fmt.Fprintf(out, "\n%d of %d. %s\n", i+1, len(c.Issues), it.Title+it.Clause)
 		number := len(c.Baseline) + i + 1
-		warned, complete, reason, err := warnings(ctx, out, model, number, it, c.Baseline, size)
+		warned, unusable, failed, err := warnings(ctx, out, model, number, it, c.Baseline, size)
 		if err != nil {
 			total()
 			return err
@@ -172,13 +175,12 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 		if it.Must && !slices.Contains(warned, it.Clash) {
 			missed = it.Title + it.Clause
 		}
-		if reason != "" {
-			broken++
-			fmt.Fprintf(out, "  NO RESULT: %s\n", reason)
+		broken += failed
+		if failed > 0 && len(warned) == 0 {
 			continue
 		}
-		if !complete {
-			wrong++
+		if unusable > 0 {
+			wrong += unusable
 			fmt.Fprintln(out, "  A PART OF THE ANSWER was not usable. This counts as a false warning.")
 		}
 		switch {
@@ -187,7 +189,7 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 			fmt.Fprintf(out, "  found the clash with #%d.1\n", it.Clash)
 		case it.Clash > 0:
 			fmt.Fprintf(out, "  MISSED the clash with #%d.1: %s\n", it.Clash, c.Baseline[it.Clash-1])
-		case len(warned) == 0 && complete:
+		case len(warned) == 0 && unusable == 0:
 			fmt.Fprintln(out, "  no warning, which is right")
 		}
 		for _, w := range warned {
@@ -198,6 +200,10 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 		}
 	}
 	total()
+	if questions > 1 {
+		fmt.Fprintf(out, "This is a measurement and not the test, because Pit asks about up to %d clauses at once.\n", compare.GroupSize)
+		return nil
+	}
 	n := float64(len(c.Issues))
 	needed, wrongLimit, brokenLimit := int(math.Ceil(float64(clashes)*minFound)), int(n*maxFalse), int(n*maxBroken)
 	if found < needed || wrong > wrongLimit || broken > brokenLimit {
@@ -241,17 +247,26 @@ func load(path string) (c cases, err error) {
 }
 
 // warnings does the same steps as Pit: it lets the AI read the clauses out of a text, and then compare them. It
-// returns the numbers of the baseline clauses with a warning and if the whole answer was usable, or a reason why there is no result.
-func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, it issue, baseline []string, size int) (warned []int, complete bool, reason string, err error) {
+// returns the numbers of the baseline clauses with a warning, how many answers had an unusable part, and how many
+// questions got no answer.
+func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, it issue, baseline []string, size int) (warned []int, unusable, failed int, err error) {
+	noResult := func(reason string) {
+		failed++
+		fmt.Fprintf(out, "  NO RESULT: %s\n", reason)
+	}
 	clauses := []string{it.Clause}
 	if it.Text != "" {
 		text := domain.IssueText(it.Title, "<p>"+strings.ReplaceAll(html.EscapeString(it.Text), "\n\n", "</p><p>")+"</p>")
 		read, answer, err := draft.Ask(ctx, model, ai.Question{Input: text})
 		if err != nil || answer.Reason != "" {
-			return nil, false, answer.Reason, err
+			if err == nil {
+				noResult(answer.Reason)
+			}
+			return nil, 0, failed, err
 		}
 		if clauses = read.Clauses; len(clauses) == 0 {
-			return nil, false, "the AI found no requirement in the text", nil
+			noResult("the AI found no requirement in the text")
+			return nil, 0, failed, nil
 		}
 		for i, c := range clauses {
 			fmt.Fprintf(out, "  #%d.%d %s\n", number, i+1, c)
@@ -261,13 +276,18 @@ func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, 
 	for i, c := range baseline {
 		old = append(old, store.Clause{ClauseRef: domain.ClauseRef{Issue: i + 1, Position: 1}, Text: c})
 	}
-	complete = true
 	for group := range slices.Chunk(old, size) {
 		list, all, answer, err := compare.Ask(ctx, model, ai.Question{}, number, &store.Requirement{Clauses: clauses}, group)
-		if err != nil || answer.Reason != "" {
-			return nil, false, answer.Reason, err
+		if err != nil {
+			return nil, 0, 0, err
 		}
-		complete = complete && all
+		if answer.Reason != "" {
+			noResult(answer.Reason) // Pit saves each answer, so the others still count.
+			continue
+		}
+		if !all {
+			unusable++
+		}
 		for _, c := range list {
 			fmt.Fprintf(out, "  #%d.%d and %s: %s\n", number, c.Position, c.Old.ClauseRef, c.Why)
 			if !slices.Contains(warned, c.Old.Issue) {
@@ -275,5 +295,5 @@ func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, 
 			}
 		}
 	}
-	return warned, complete, "", nil
+	return warned, unusable, failed, nil
 }

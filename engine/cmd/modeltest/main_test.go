@@ -179,13 +179,14 @@ func TestGroupSize(t *testing.T) {
 			t.Errorf("%s: %d calls:\n%s", size, *calls, got)
 		}
 	}
-	// An error in one of the questions means that the issue has no result.
+	// Pit saves each answer, so one question without a result does not take away the clash of another one.
 	policy, _ = provider(t, good, func(call int) int { return map[bool]int{true: 500}[call == 3 || call == 4] })
 	var out strings.Builder
 	noWait := func(context.Context, time.Duration) error { return nil }
 	if err := run(t.Context(), func(name string) string {
 		return map[string]string{"PIT_POLICY_FILE": policy, "PIT_GROUP_SIZE": "25"}[name]
-	}, &out, noWait); err != nil || !strings.Contains(out.String(), "No result: 1.") {
+	}, &out, noWait); err != nil || !strings.Contains(out.String(), "Clashes found: 30 of 30. False warnings: 0. No result: 1.") ||
+		strings.Contains(out.String(), "The model passed") {
 		t.Errorf("%v:\n%s", err, out.String())
 	}
 }
