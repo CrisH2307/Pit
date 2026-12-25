@@ -226,7 +226,7 @@ Cost controls:
 - After 45 seconds or an error, try one other allowed model, then record `not_run`. Until there is a second model, Pit tries the same one again.
 - A call that the server refused (it is off, busy, or does not accept the key or the address) costs nothing and does not count. An error about the text itself does count. After a change of the model settings, every text is a new question.
 - The budget stops at 5 US dollars per month unless the user changes it.
-- A model is allowed only after it was tested on the labeled issues in section 13, counting missed conflicts and false warnings.
+- A model is allowed only after it was tested on labeled issues, counting missed conflicts and false warnings. The test in this repository has 70 issues and 50 clauses, because with 3 clashes a model that finds only 60% of them still passes in 22% of the runs.
 - Free routers such as FreeLLMAPI are for development only. They can switch to a weaker model when a daily limit is reached, and their free tiers are not meant for production.
 
 **Two-level AI (v0.4).** A cheap model answers first. Call the stronger model when any of these is true:
