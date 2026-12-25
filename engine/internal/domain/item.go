@@ -23,6 +23,7 @@ type Item struct {
 	HTML   string // the text as GitHub shows it. Only a read of one item has it, not a list.
 	Author string // Empty when it is not known.
 	Head
+	Draft    bool      // A pull request is not ready yet. Only a read of one item knows it.
 	Rejected bool      // An issue was closed as "not planned" or as a duplicate. Only a read of one item knows it.
 	MergedAt time.Time // Zero if it was not merged. A snapshot does not have it, but its links do.
 }
@@ -45,6 +46,7 @@ func (a Item) Same(b Item) bool {
 	a.Author, b.Author = "", ""
 	a.MergedAt, b.MergedAt = time.Time{}, time.Time{} // The state says the same.
 	a.Rejected, b.Rejected = false, false
+	a.Draft, b.Draft = false, false
 	a.HTML, b.HTML = "", "" // It comes from the body.
 	return a == b
 }

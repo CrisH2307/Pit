@@ -215,8 +215,8 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Change{}, err
 	}
-	it.MergedAt = time.Time{} // Landed stores it.
-	it.Rejected = false       // Nobody needs it later.
+	it.MergedAt = time.Time{}            // Landed stores it.
+	it.Rejected, it.Draft = false, false // Nobody needs them later.
 	if err == nil && it.State == domain.Gone {
 		// Keep what the item was. Only its state is new.
 		was := old.item
@@ -247,6 +247,21 @@ func SaveItem(ctx context.Context, tx pgx.Tx, workItemID int64, it domain.Item) 
 		return c, saveLinks(ctx, tx, workItemID, domain.Links(it.HTML))
 	}
 	return c, nil
+}
+
+// SaveHTML adds the text as GitHub shows it to a snapshot of a pull request from the first scan. It reports false if
+// there is a newer snapshot. It must run inside Finish.
+func SaveHTML(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, html string) (bool, error) {
+	tag, err := tx.Exec(ctx, `
+		UPDATE snapshots SET html = $3 WHERE work_item_id = $1 AND seq = $2
+			AND seq = (SELECT max(seq) FROM snapshots WHERE work_item_id = $1)`, workItemID, seq, html)
+	if err != nil {
+		return false, fmt.Errorf("save the text of item %d: %w", workItemID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	return true, saveLinks(ctx, tx, workItemID, domain.Links(html))
 }
 
 func insertSnapshot(ctx context.Context, tx pgx.Tx, workItemID int64, seq int, it domain.Item) error {

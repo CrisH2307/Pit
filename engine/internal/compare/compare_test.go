@@ -115,7 +115,7 @@ func start(t *testing.T) *pit {
 		poller: &intake.Poller{GitHub: gh, Store: db, Repo: githubtest.Repo, Log: log},
 		runner: &jobs.Runner{Store: db, Log: log, Handlers: map[store.Kind]jobs.Handler{
 			store.Refresh:     intake.Refresh(gh, db),
-			store.Comment:     comment.Write(gh, db),
+			store.Comment:     comment.Write(gh, db, nil),
 			store.Check:       comment.Check,
 			store.Draft:       draft.Run(db, nil, isApprover),
 			store.Compare:     compare.Run(db, m, isApprover),

@@ -23,6 +23,8 @@ const (
 	Compare     Kind = "compare" // look for clashes between the clauses of an issue and those of other issues
 
 	ProposeRules Kind = "propose" // find rules in the README and in old issues
+
+	ReadFiles Kind = "files" // read which files a pull request changes, for the queue
 )
 
 // Lease is how long a worker owns a job. After that, another worker may take it.

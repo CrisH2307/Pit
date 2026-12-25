@@ -248,3 +248,27 @@ func TestReadme(t *testing.T) {
 		t.Fatalf("without the permission: %v", err)
 	}
 }
+
+func TestFilesOfAnotherCommit(t *testing.T) {
+	c, fake := client(t)
+	n := fake.Open("Title", true)
+	fake.Change(n, githubtest.File{Name: "new", Previous: "old"}, githubtest.File{Name: "a"}, githubtest.File{Name: "b"}, githubtest.File{Name: "c"})
+	it, err := c.Item(t.Context(), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := c.Files(t.Context(), n, it.Head)
+	if err != nil || strings.Join(f.Names, " ") != "new old a b c" || !f.Complete || f.Fork {
+		t.Fatalf("Files() = %+v, %v", f, err)
+	}
+	// A new commit arrives after the first page.
+	fake.Before(func(r *http.Request) {
+		if r.URL.Query().Get("page") == "2" {
+			fake.Push(n)
+		}
+	})
+	var wait *github.Wait
+	if f, err = c.Files(t.Context(), n, it.Head); !errors.As(err, &wait) {
+		t.Fatalf("Files() = %+v, %v, want a wait", f, err)
+	}
+}

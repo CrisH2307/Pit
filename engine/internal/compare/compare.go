@@ -104,6 +104,9 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 				if ok, err := store.NotCompared(ctx, tx, j.WorkItemID, r, answer.Reason); err != nil || !ok {
 					return err
 				}
+				if err := store.ShowPullsOf(ctx, tx, r, c.Left); err != nil {
+					return err
+				}
 				return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 			}, nil
 		}
