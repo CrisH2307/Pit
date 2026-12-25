@@ -643,11 +643,51 @@ func TestTheTimeOfTheCommandDecides(t *testing.T) {
 			p.fake.AddComment(n, boss, "/pit queue "+p.code(n, "queue"))
 		}
 		p.sync()
-		if wait := p.one(`SELECT (min(run_after) > now())::text FROM jobs WHERE kind = 'test' AND state = 'pending'`); wait != "true" {
-			t.Error("the test starts at once, although an earlier command can still come")
-		}
 		p.look()
 		p.shows(first, "The workflows test")
 		p.shows(5-first, "It waits for its turn.")
+	}
+}
+
+// The earlier command fails at first. The other pull request does not go first, unless the command fails again and again.
+func TestAnEarlierCommandThatIsLate(t *testing.T) {
+	for attempts, tests := range map[int]string{1: "0", 3: "1"} {
+		p := start(t)
+		p.approved("Users can log in")
+		p.open(true, "Requirement: #1")
+		p.open(true, "Requirement: #1")
+		p.fake.AddComment(2, boss, "/pit queue "+p.code(2, "queue"))
+		p.fake.AddComment(3, boss, "/pit queue "+p.code(3, "queue"))
+		if err := p.poller.Poll(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.sql.Exec(t.Context(), `
+			UPDATE jobs SET attempts = $1, run_after = now() + interval '1 hour'
+			WHERE kind = 'command' AND work_item_id = (SELECT id FROM work_items WHERE number = 2)`, attempts); err != nil {
+			t.Fatal(err)
+		}
+		for worked := true; worked; {
+			var err error
+			if worked, err = p.runner.Once(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := p.one(`SELECT count(*)::text FROM queue_entries WHERE ended_at IS NULL`); got != "1" {
+			t.Fatalf("%s pull requests in the queue", got)
+		}
+		for range 3 {
+			if _, err := p.tests.Once(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := p.one(`SELECT count(*)::text FROM candidates`); got != tests {
+			t.Fatalf("after %d failures: %s tests, not %s", attempts, got, tests)
+		}
+		if attempts == 1 {
+			p.work()
+			p.look()
+			p.shows(2, "The workflows test")
+			p.shows(3, "It waits for its turn.")
+		}
 	}
 }

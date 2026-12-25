@@ -208,10 +208,6 @@ func Facts(ctx context.Context, tx pgx.Tx, entryID int64) (facts string, err err
 	return facts, err
 }
 
-// together is how long the queue waits after a command. Pit reads all new commands in one round and runs them in any
-// order, so an earlier one can still come.
-const together = 5 * time.Second
-
 // Enqueue puts a pull request into the queue. It must not be there already. The time is the one of the command, because
 // that decides who was first.
 func Enqueue(ctx context.Context, tx pgx.Tx, workItemID int64, code, actor, reason string, at time.Time) error {
@@ -220,7 +216,7 @@ func Enqueue(ctx context.Context, tx pgx.Tx, workItemID int64, code, actor, reas
 		workItemID, code, actor, storable(reason), at); err != nil {
 		return fmt.Errorf("queue item %d: %w", workItemID, err)
 	}
-	return RequestLater(ctx, tx, workItemID, RunTest, together)
+	return Request(ctx, tx, workItemID, RunTest)
 }
 
 // EndEntry takes an entry out of the queue. The actor and the reason are empty if no person did it.

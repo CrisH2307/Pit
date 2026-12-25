@@ -50,7 +50,7 @@ On 2026-12-25, Pit itself ran on `pit-spike` with the code of commit `5fe17f4`. 
 | An admin merges with the API | The comment says that Pit did not test it. The next pull request landed normally |
 | `main` moves during a test | Pit dropped the test, made a new commit and landed that |
 
-One thing was wrong: Pit read two commands in the same round, and the second one went first. Now the time of the command on GitHub decides.
+One thing was wrong: Pit read two commands in the same round, and the second one went first. Now the time of the command on GitHub decides, and Pit starts no test while an earlier command did not run yet.
 
 Not tried there: `hold`, `resume`, `repair`, a broken `main`, a private repository, and a kill during the landing itself.
 
