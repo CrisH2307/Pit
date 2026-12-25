@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -27,6 +28,7 @@ type page struct {
 	owner  string // of the App that the fake GitHub creates
 	status int
 	codes  []string
+	during func() // while GitHub makes the key
 }
 
 func start(t *testing.T) *page {
@@ -37,6 +39,9 @@ func start(t *testing.T) *page {
 	p := &page{T: t, setup: s, owner: "Octo", status: http.StatusCreated}
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.codes = append(p.codes, r.Method+" "+r.URL.Path)
+		if p.during != nil {
+			p.during()
+		}
 		w.WriteHeader(p.status)
 		json.NewEncoder(w).Encode(map[string]any{
 			"id": 42, "slug": "pit-octo", "pem": string(githubtest.Key()), "webhook_secret": "not needed", "owner": map[string]any{"login": p.owner},
@@ -123,6 +128,9 @@ func TestTheWholeWay(t *testing.T) {
 	if got, _ := json.Marshal(manifest["default_permissions"]); string(got) != `{"issues":"write","pull_requests":"write"}` {
 		t.Fatalf("permissions %s", got)
 	}
+	if hook := manifest["hook_attributes"].(map[string]any); hook["active"] != false || hook["url"] == "" {
+		t.Fatalf("webhook %v", hook)
+	}
 	if len(p.files()) != 0 {
 		t.Fatal("files before the App exists")
 	}
@@ -170,8 +178,13 @@ func TestOrganizationWithoutAI(t *testing.T) {
 	p := start(t)
 	form := filled("organization", "on", "readme", "on")
 	form.Del("ai")
+	form.Set("repo", "a_long_name_of_a_company_with_40_letters/shop")
+	p.owner = "a_long_name_of_a_company_with_40_letters"
 	target, state, manifest := p.send(form)
-	if target != "https://github.com/organizations/octo/settings/apps/new" || manifest["default_permissions"].(map[string]any)["contents"] != "read" {
+	if len(manifest["name"].(string)) != 34 { // GitHub's limit
+		t.Fatalf("name %q", manifest["name"])
+	}
+	if target != "https://github.com/organizations/a_long_name_of_a_company_with_40_letters/settings/apps/new" || manifest["default_permissions"].(map[string]any)["contents"] != "read" {
 		t.Fatalf("target %s, manifest %v", target, manifest)
 	}
 	p.ask("GET", "/created?code=c&state="+state, nil, nil)
@@ -197,6 +210,19 @@ func TestStrangersCannotUseThePage(t *testing.T) {
 		if code, text := p.ask("GET", tc.path, nil, tc.change); code != tc.want || strings.Contains(text, p.secret) {
 			t.Errorf("%s: status %d, want %d", name, code, tc.want)
 		}
+	}
+	if code, _ := p.ask("POST", "/ABC/", filled(), nil); code != 404 || p.state != "" {
+		t.Errorf("a form without the secret: status %d", code)
+	}
+	r := httptest.NewRequest("POST", p.address()+"/", strings.NewReader(filled().Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, r)
+	if got := w.Header().Get("Content-Security-Policy"); got != "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://github.com" {
+		t.Errorf("Content-Security-Policy: %s", got)
+	}
+	if strings.Contains(w.Body.String(), "visibletext") {
+		t.Error("the page shows the key of the AI")
 	}
 	_, old, _ := p.send(filled())
 	_, state, _ := p.send(filled())
@@ -226,7 +252,7 @@ func TestMistakesInTheForm(t *testing.T) {
 		"max_output_tokens must be ": {"max_output", "0"},
 	} {
 		code, text := p.ask("POST", "/"+p.secret+"/", filled(change...), nil)
-		if code != 400 || !strings.Contains(text, want) || !strings.Contains(text, `name="repo"`) || strings.Contains(text, "visibletext") {
+		if code != 400 || !strings.Contains(text, want) || !strings.Contains(text, `name="repo"`) || strings.Contains(text, "visibletext") || !strings.Contains(text, "type the key of the AI again") {
 			t.Errorf("%s: status %d:\n%s", want, code, text)
 		}
 	}
@@ -270,9 +296,52 @@ func TestTryAgain(t *testing.T) {
 	if got := p.files(); !slices.Equal(got, []string{"policy.json"}) || p.read("policy.json") != "mine" {
 		t.Fatalf("files %q", got)
 	}
+	// A new form does not throw the key away. It shows the way back.
+	if code, text := p.ask("POST", "/"+p.secret+"/", filled(), nil); code != 409 || !strings.Contains(text, p.address()[:21]+"/created?state="+state) {
+		t.Fatalf("status %d:\n%s", code, text)
+	}
+	path = "/created?state=" + state
 	os.Remove(block)
 	if code, _ := p.ask("GET", path, nil, nil); code != 200 || len(p.codes) != 2 || len(p.files()) != 4 {
 		t.Fatalf("status %d, asked %q, files %q", code, p.codes, p.files())
+	}
+}
+
+func TestReloadDuringTheExchange(t *testing.T) {
+	p := start(t)
+	_, state, _ := p.send(filled())
+	ctx, cancel := context.WithCancel(t.Context())
+	p.during = cancel // The browser closes the connection.
+	p.ask("GET", "/created?code=c&state="+state, nil, func(r *http.Request) { *r = *r.WithContext(ctx) })
+	if len(p.files()) != 4 {
+		t.Fatalf("the key is lost: files %q", p.files())
+	}
+}
+
+func TestEnd(t *testing.T) {
+	p := start(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	ended := make(chan error, 1)
+	go func() { ended <- p.serve(t.Context(), l, &out) }()
+	// Browsers open connections that they do not use.
+	idle, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idle.Close()
+	_, state, _ := p.send(filled())
+	p.ask("GET", "/created?code=c&state="+state, nil, nil)
+	select {
+	case err := <-ended:
+		if err != nil || !strings.Contains(out.String(), "https://github.com/apps/pit-octo/installations/new") {
+			t.Fatalf("serve() = %v, %s", err, out.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the program does not end")
 	}
 }
 

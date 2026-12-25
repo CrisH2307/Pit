@@ -67,6 +67,10 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return s.serve(ctx, l, out)
+}
+
+func (s *setup) serve(ctx context.Context, l net.Listener, out io.Writer) error {
 	fmt.Fprintf(out, "Open this address in your browser:\n\n  %s/\n\nIt works only on this computer. Press Ctrl+C to stop.\n", s.address())
 	server := &http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second}
 	failed := make(chan error, 1)
@@ -78,9 +82,14 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer) error {
 		return errors.New("stopped before the end")
 	case <-s.done:
 	}
+	fmt.Fprintf(out, "\nThe App exists. Install it on your repository:\n\n  %s\n", s.install)
 	end, cancel := context.WithTimeout(ctx, 5*time.Second) // The last page must reach the browser.
 	defer cancel()
-	return server.Shutdown(end)
+	// All files are there, so a browser that keeps a connection open does not make this an error.
+	if server.Shutdown(end) != nil {
+		server.Close()
+	}
+	return nil
 }
 
 // setup is one run of the page.
@@ -96,6 +105,7 @@ type setup struct {
 	form     form
 	app      *app // what GitHub created, if the files could not be written yet. GitHub gives the key only once
 	finished bool
+	install  string // the address where people install the App, set before done closes
 }
 
 func newSetup(dir, port string) (*setup, error) {
@@ -148,7 +158,7 @@ type finished struct{ Repo, Install string }
 func (s *setup) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
-	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Referrer-Policy", "strict-origin") // GitHub may want to know which website sent the form. It does not get the secret.
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; "+
 		"form-action 'self' "+s.github)
@@ -191,8 +201,12 @@ func (s *setup) send(w http.ResponseWriter, r *http.Request) {
 		InputPrice: get("input_price"), OutputPrice: get("output_price"), Budget: get("budget"), MaxOutput: get("max_output"),
 	}
 	if _, err := f.policy(); err != nil {
-		f.AIKey = "" // Do not send it back to the browser.
-		show(w, http.StatusBadRequest, view{Error: err.Error(), Form: &f})
+		text := err.Error()
+		if f.AIKey != "" {
+			f.AIKey = "" // Do not send it back to the browser.
+			text += " Then type the key of the AI again."
+		}
+		show(w, http.StatusBadRequest, view{Error: text, Form: &f})
 		return
 	}
 	state := rand.Text()
@@ -202,13 +216,18 @@ func (s *setup) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	finished := s.finished
-	if !finished {
-		s.state, s.form, s.app = state, f, nil
+	finished, waiting, old := s.finished, s.app != nil, s.state
+	if !finished && !waiting {
+		s.state, s.form = state, f
 	}
 	s.mu.Unlock()
 	if finished {
 		http.Error(w, "The setup is finished already.", http.StatusConflict)
+		return
+	}
+	if waiting { // A new form would lose the key of the App.
+		http.Error(w, "GitHub has created the App already, but Pit could not write its files. To try this again, open http://127.0.0.1:"+
+			s.port+"/created?state="+old, http.StatusConflict)
 		return
 	}
 	target := s.github + "/settings/apps/new?state=" + state
@@ -219,7 +238,7 @@ func (s *setup) send(w http.ResponseWriter, r *http.Request) {
 	show(w, http.StatusOK, view{Confirm: &confirm{f, target, string(manifest), "/" + s.secret + "/"}})
 }
 
-var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+var repoName = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$`)
 
 func (f form) owner() string {
 	owner, _, _ := strings.Cut(f.Repo, "/")
@@ -326,11 +345,13 @@ func (s *setup) created(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if s.state == "" || subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(s.state)) != 1 {
 		// Without this, a website could make Pit use an App whose key belongs to somebody else.
-		http.Error(w, "This does not belong to the form that you sent last. Open the address that the terminal shows.", http.StatusForbidden)
+		http.Error(w, "This does not belong to the form that you sent last. "+
+			"If GitHub has just created an App, delete it there. Then open the address that the terminal shows.", http.StatusForbidden)
 		return
 	}
 	if s.app == nil {
-		a, err := s.convert(r.Context(), q.Get("code"))
+		// The code works once, so the answer must not get lost when the browser reloads the page.
+		a, err := s.convert(context.WithoutCancel(r.Context()), q.Get("code"))
 		if err != nil {
 			show(w, http.StatusBadGateway, view{Error: err.Error()})
 			return
@@ -348,7 +369,8 @@ func (s *setup) created(w http.ResponseWriter, r *http.Request) {
 		show(w, http.StatusInternalServerError, view{Error: "Pit cannot write its files: " + err.Error() + ". Correct this and reload this page. Do not stop the program, because GitHub sends the key only once."})
 		return
 	}
-	show(w, http.StatusOK, view{Finished: &finished{s.form.Repo, s.github + "/apps/" + url.PathEscape(s.app.Slug) + "/installations/new"}})
+	s.install = s.github + "/apps/" + url.PathEscape(s.app.Slug) + "/installations/new"
+	show(w, http.StatusOK, view{Finished: &finished{s.form.Repo, s.install}})
 	s.state, s.finished, s.form.AIKey, s.app = "", true, "", nil
 	close(s.done)
 }

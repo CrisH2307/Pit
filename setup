@@ -7,7 +7,11 @@ config=$HOME/.pit
 port=${PIT_SETUP_PORT:-8099}
 
 if [ -e .env ]; then
-    echo "The file .env exists already, so Pit is set up. To change a setting, edit it. To start again, move .env and $config away." >&2
+    cat >&2 <<END
+The file .env exists already. To change a setting of Pit, edit it.
+To start again, move .env and $config away. If Pit ran before, copy the line PIT_DB_PASSWORD of the old .env
+into the new one afterwards, because the database keeps its first password.
+END
     exit 1
 fi
 for file in app.pem policy.json ai-key; do
@@ -16,7 +20,10 @@ for file in app.pem policy.json ai-key; do
         exit 1
     fi
 done
-docker compose version >/dev/null || { echo "Pit needs Docker with Compose. With Docker Desktop, open it first." >&2; exit 1; }
+if ! docker compose version >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+    echo "Pit needs Docker with Compose, and it must be running. With Docker Desktop, open it first." >&2
+    exit 1
+fi
 
 umask 077
 mkdir -p "$config"
@@ -26,7 +33,7 @@ chmod 700 "$config"
 if [ ! -e "$config/setup.env" ]; then
     echo "Building Pit. The first time takes about 5 minutes."
     # Compose wants a password for the database, but a build does not use it.
-    PIT_DB_PASSWORD=unused docker compose build --quiet pit
+    PIT_DB_PASSWORD=unused docker compose --project-name pit build --quiet pit
     docker run --rm --interactive --tty --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
         --security-opt no-new-privileges:true --publish "127.0.0.1:$port:$port" \
         --env PIT_SETUP_DIR=/config --env PIT_SETUP_PORT="$port" \
@@ -45,7 +52,7 @@ rm "$config/setup.env"
 
 cat <<'END'
 
-The settings are ready. First install the App on your repository, with the button on the page. Then:
+The settings are ready. First install the App on your repository, with the button on the page or the address above. Then:
 
   docker compose run --rm --no-deps --entrypoint /modeltest pit    tests your AI model. Skip it without an AI
   docker compose up -d                                             starts Pit
