@@ -559,7 +559,7 @@ func (p *pit) mergeSeenFirst() {
 	p.sync()
 }
 
-// During the landing, the approver approves a newer text. This landing did not test it, so it does not become active.
+// During the landing, the approver approves a newer text. This landing was not about it, so only the old text becomes active.
 func TestANewerTextIsApprovedDuringTheLanding(t *testing.T) {
 	p := start(t)
 	p.approved("Users can log in")
@@ -575,7 +575,8 @@ func TestANewerTextIsApprovedDuringTheLanding(t *testing.T) {
 	p.shows(1, "**Pit: APPROVED**", "with a phone")
 	p.look()
 	p.shows(pr, "**Merged by Pit**")
-	p.shows(1, "**Pit: APPROVED**", "with a phone")
+	p.shows(1, "**Pit: ACTIVE**", "#1.1  Users can log in")
+	p.hides(1, "with a phone")
 }
 
 // GitHub shows the merge before Pit reads the target branch back.
