@@ -29,15 +29,10 @@ const (
 	maxAnswer    = 1 << 20
 	busyWait     = time.Minute      // The server is busy, or the answer was bad or from a wrong model.
 	outageWait   = 10 * time.Minute // The server did not answer, or not correctly. Give it time, because a text has only 2 calls.
-	largeWait    = 5 * time.Minute  // The request was too large. Some free servers mean the tokens of the last minute.
 	settingsWait = time.Hour        // The server refused the request, for example because of a wrong key.
 )
 
-// These two answers can be better later, without a change of the settings.
-const (
-	busy     = "the AI server is busy"
-	tooLarge = "the request was too large for the AI server at this moment (status 413)"
-)
+const busy = "the AI server is busy"
 
 // Client asks the one model of the policy file.
 type Client struct {
@@ -143,7 +138,7 @@ func (c *Client) Try(ctx context.Context, q Question) (Trial, error) {
 		return Trial{}, err
 	}
 	r, again := c.checked(ctx, model, body, q)
-	t := Trial{Answer: Answer{r.Output, r.Reason, again}, Refused: r.Refused, Busy: r.Reason == busy || r.Reason == tooLarge, Highest: cost(model, len(body), model.MaxOutputTokens)}
+	t := Trial{Answer: Answer{r.Output, r.Reason, again}, Refused: r.Refused, Busy: r.Reason == busy, Highest: cost(model, len(body), model.MaxOutputTokens)}
 	if r.Cost != nil {
 		t.Cost = *r.Cost
 	} else if !r.Refused {
@@ -214,7 +209,8 @@ func (c *Client) call(ctx context.Context, model policy.Model, body []byte) (r s
 		}
 		return store.CallResult{Reason: busy, Refused: true}, max(again, busyWait)
 	case http.StatusRequestEntityTooLarge:
-		return store.CallResult{Reason: tooLarge, Refused: true}, largeWait
+		// This is about the text, so it counts as a call. Otherwise Pit would send the same text again and again.
+		return store.CallResult{Reason: "the request was too large for the AI server (status 413)"}, outageWait
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound,
 		http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		// The key, the account or the address is wrong. This has nothing to do with the text.

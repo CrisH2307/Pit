@@ -126,8 +126,8 @@ func TestResult(t *testing.T) {
 			return good(title)
 		}, never, false, "MISSED the clash with #3.1", 14},
 		"busy sometimes": {good, (func(call int) int { return map[bool]int{true: 503}[call%3 == 0] }), true, "the AI server is busy. Next try in 1m0s", 20},
-		"busy":           {good, (func(int) int { return 503 }), false, "", 10},
-		"too large":      {good, (func(call int) int { return map[int]int{2: 413}[call] }), true, "at this moment (status 413). Next try in 5m0s", 15},
+		"busy":           {good, (func(int) int { return 503 }), false, "", 31},
+		"too large":      {good, (func(call int) int { return map[int]int{2: 413}[call] }), true, "too large for the AI server (status 413). Next try in 5s", 15},
 		"wrong key":      {good, (func(int) int { return 401 }), false, "", 1},
 		"one error":      {good, (func(call int) int { return map[int]int{1: 500}[call] }), true, "Next try in 5s", 15},
 		"broken":         {good, (func(int) int { return 500 }), false, "No result: 7.", 14},

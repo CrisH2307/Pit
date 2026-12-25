@@ -218,7 +218,7 @@ func TestAC11_NoAnswerHasAReason(t *testing.T) {
 		"cut answer":     {reply("m-2026", `{"ok":true}`, "length", 1, 1), "not complete", busyWait, false},
 		"empty answer":   {reply("m-2026", "", "stop", 1, 1), "empty", busyWait, false},
 		"wrong form":     {reply("m-2026", "Sure!", "stop", 1, 1), "right form", busyWait, false},
-		"text too long":  {status(413), "status 413", largeWait, true},
+		"text too long":  {status(413), "status 413", outageWait, false},
 		"bad request":    {status(400), "status 400", outageWait, false},
 		"server is off":  {status(503), "busy", busyWait, true},
 		"overloaded":     {status(529), "busy", busyWait, true},
