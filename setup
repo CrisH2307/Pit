@@ -1,0 +1,47 @@
+#!/bin/sh
+# Creates the GitHub App and the settings of Pit with a page in your browser. It needs Docker. Run it once.
+set -eu
+cd "$(dirname "$0")"
+
+config=$HOME/.pit
+port=${PIT_SETUP_PORT:-8099}
+
+if [ -e .env ]; then
+    echo "The file .env exists already, so Pit is set up. To change a setting, edit it. To start again, move .env and $config away." >&2
+    exit 1
+fi
+docker compose version >/dev/null || { echo "Pit needs Docker with Compose. With Docker Desktop, open it first." >&2; exit 1; }
+
+umask 077
+mkdir -p "$config"
+chmod 700 "$config"
+
+# The page writes this file at its end. If it is there, only the last step is missing.
+if [ ! -e "$config/setup.env" ]; then
+    echo "Building Pit. The first time takes about 5 minutes."
+    # Compose wants a password for the database, but a build does not use it.
+    PIT_DB_PASSWORD=unused docker compose build --quiet pit
+    docker run --rm --interactive --tty --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
+        --security-opt no-new-privileges:true --publish "127.0.0.1:$port:$port" \
+        --env PIT_SETUP_DIR=/config --env PIT_SETUP_PORT="$port" \
+        --mount "type=bind,source=$config,target=/config" --entrypoint /setup pit-pit
+fi
+
+password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+{
+    echo "PIT_DB_PASSWORD=$password"
+    echo "PIT_UID=$(id -u)"
+    echo "PIT_CONFIG=$config"
+    cat "$config/setup.env"
+} >.env.new
+mv .env.new .env
+rm "$config/setup.env"
+
+cat <<'END'
+
+The settings are ready. First install the App on your repository, with the button on the page. Then:
+
+  docker compose run --rm --no-deps --entrypoint /modeltest pit    tests your AI model. Skip it without an AI
+  docker compose up -d                                             starts Pit
+  docker compose logs -f pit                                       shows its log. Ctrl+C stops only the log
+END
