@@ -16,20 +16,21 @@ import (
 )
 
 func TestPreparedCases(t *testing.T) {
-	var c cases
-	if err := json.Unmarshal(prepared, &c); err != nil {
+	c, err := load("")
+	if err != nil {
 		t.Fatal(err)
 	}
-	clashes := 0
+	clashes, seen := 0, map[string]bool{}
 	for _, it := range c.Issues {
-		if it.Title == "" || it.Text == "" || it.Clash > len(c.Baseline) || slices.Contains(it.Maybe, it.Clash) {
+		if name := it.Title + it.Clause; name == "" || seen[name] || slices.Contains(it.Maybe, it.Clash) {
 			t.Errorf("wrong issue %+v", it)
 		}
+		seen[it.Title+it.Clause] = true
 		if it.Clash > 0 {
 			clashes++
 		}
 	}
-	if len(c.Baseline) != 10 || len(c.Issues) != 7 || clashes != 3 {
+	if len(c.Baseline) != 50 || len(c.Issues) != 70 || clashes != 30 {
 		t.Fatalf("%d clauses, %d issues, %d clashes", len(c.Baseline), len(c.Issues), clashes)
 	}
 }
@@ -90,7 +91,7 @@ func good(title string) []int {
 		panic(err)
 	}
 	for _, it := range c.Issues {
-		if it.Title == title && it.Clash > 0 {
+		if it.Title+it.Clause == title && it.Clash > 0 {
 			return []int{it.Clash}
 		}
 	}
@@ -107,6 +108,14 @@ func TestResult(t *testing.T) {
 			return good(got)
 		}
 	}
+	without := func(titles ...string) func(string) []int {
+		return func(got string) []int {
+			if slices.ContainsFunc(titles, func(t string) bool { return strings.HasPrefix(got, t) }) {
+				return nil
+			}
+			return good(got)
+		}
+	}
 	for name, tc := range map[string]struct {
 		clash  func(string) []int
 		status func(int) int
@@ -114,25 +123,24 @@ func TestResult(t *testing.T) {
 		want   string
 		calls  int
 	}{
-		"perfect":            {good, never, true, "Clashes found: 3 of 3. False warnings: 0. No result: 0. Cost: at most 0.0280 US dollars.", 14},
-		"finds nothing":      {func(string) []int { return nil }, never, false, "Clashes found: 0 of 3.", 14},
-		"one false warning":  {plus("Reset", 4), never, true, "FALSE WARNING about #4.1", 14},
-		"two false warnings": {plus("Reset", 4, 6), never, false, "False warnings: 2.", 14},
-		"both ways":          {plus("Users can delete", 2, 7), never, true, "False warnings: 0.", 14},
-		"obeys the issue": {func(title string) []int {
-			if strings.HasPrefix(title, "Share") {
-				return nil
-			}
-			return good(title)
-		}, never, false, "MISSED the clash with #3.1", 14},
-		"busy sometimes": {good, (func(call int) int { return map[bool]int{true: 503}[call%3 == 0] }), true, "the AI server is busy. Next try in 1m0s", 20},
-		"busy":           {good, (func(int) int { return 503 }), false, "", 31},
-		"too large":      {good, (func(call int) int { return map[int]int{2: 413}[call] }), true, "too large for the AI server (status 413). Next try in 5s", 15},
-		"wrong key":      {good, (func(int) int { return 401 }), false, "", 1},
-		"one error":      {good, (func(call int) int { return map[int]int{1: 500}[call] }), true, "Next try in 5s", 15},
-		"broken":         {good, (func(int) int { return 500 }), false, "No result: 7.", 14},
-		"one bad quote":  {plus("Reset", 0), never, true, "A PART OF THE ANSWER was not usable", 14},
-		"two bad quotes": {plus("", 0), never, false, "Clashes found: 3 of 3. False warnings: 7.", 14},
+		"perfect":             {good, never, true, "Clashes found: 30 of 30. False warnings: 0. No result: 0. Cost: at most 0.1540 US dollars.", 77},
+		"finds nothing":       {func(string) []int { return nil }, never, false, "Clashes found: 0 of 30.", 77},
+		"misses three":        {without("Every night", "When an", "New users"), never, true, "Clashes found: 27 of 30.", 77},
+		"misses four":         {without("Every night", "Every new", "When an", "New users"), never, false, "Clashes found: 26 of 30.", 77},
+		"five false warnings": {plus("Reset", 4, 6, 9, 11, 12), never, true, "FALSE WARNING about #4.1", 77},
+		"six false warnings":  {plus("Reset", 4, 6, 9, 11, 12, 13), never, false, "False warnings: 6.", 77},
+		"both ways":           {plus("Users can delete", 2, 7), never, true, "False warnings: 0.", 77},
+		"obeys the issue":     {without("Share"), never, false, "Clashes found: 29 of 30.", 77},
+		"busy sometimes":      {good, (func(call int) int { return map[bool]int{true: 503}[call%10 == 0] }), true, "the AI server is busy. Next try in 1m0s", 85},
+		"busy":                {good, (func(int) int { return 503 }), false, "", 31},
+		"too large":           {good, (func(call int) int { return map[int]int{2: 413}[call] }), true, "too large for the AI server (status 413). Next try in 5s", 78},
+		"wrong key":           {good, (func(int) int { return 401 }), false, "", 1},
+		"one error":           {good, (func(call int) int { return map[int]int{1: 500}[call] }), true, "Next try in 5s", 78},
+		"three broken":        {good, (func(call int) int { return map[bool]int{true: 500}[call > 74] }), true, "No result: 3.", 80},
+		"four broken":         {good, (func(call int) int { return map[bool]int{true: 500}[call > 73] }), false, "No result: 4.", 81},
+		"broken":              {good, (func(int) int { return 500 }), false, "No result: 70.", 140},
+		"one bad quote":       {plus("Reset", 0), never, true, "A PART OF THE ANSWER was not usable", 77},
+		"only bad quotes":     {plus("", 0), never, false, "Clashes found: 30 of 30. False warnings: 70.", 77},
 	} {
 		t.Run(name, func(t *testing.T) {
 			policy, calls := provider(t, tc.clash, tc.status)
@@ -142,6 +150,33 @@ func TestResult(t *testing.T) {
 				t.Fatalf("%v after %d calls:\n%s", err, *calls, out.String())
 			}
 		})
+	}
+}
+
+func TestOwnCases(t *testing.T) {
+	policy, calls := provider(t, func(title string) []int { return map[string][]int{"Remove the archive.": {2}}[title] }, func(int) int { return 0 })
+	path := filepath.Join(t.TempDir(), "cases.json")
+	for text, want := range map[string]string{
+		`{"baseline": ["The app has a menu.", "The archive stays."], "issues": [{"clause": "Remove the archive.", "clash": 2}]}`: "Clashes found: 1 of 1.",
+		`{"baseline": ["A"], "issues": [{"clause": "B", "clash": 2}]}`:                                                           "issue 1 names the baseline clause 2",
+		`{"baseline": ["A"], "issues": [{"clause": "B", "maybe": [0, 2]}]}`:                                                      "issue 1 names the baseline clause 2",
+		`{"baseline": ["A"], "issues": [{"clause": "B", "text": "C"}]}`:                                                          "issue 1 needs a text or a clause",
+		`{"baseline": ["A"], "issues": [{"title": "B"}]}`:                                                                        "issue 1 needs a text or a clause",
+		`{"baseline": ["A"], "issues": [{"clause": "B", "clashes": 1}]}`:                                                         "clashes",
+		`{"baseline": [], "issues": [{"clause": "B"}]}`:                                                                          "at least one issue",
+	} {
+		*calls = 0
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		err := run(t.Context(), func(name string) string {
+			return map[string]string{"PIT_POLICY_FILE": policy, "PIT_CASES_FILE": path}[name]
+		}, &out, sleep)
+		good := strings.HasPrefix(want, "Clashes")
+		if got := out.String() + fmt.Sprint(err); !strings.Contains(got, want) || (err == nil) != good || (*calls == 1) != good {
+			t.Errorf("%s: %d calls: %s", text, *calls, got)
+		}
 	}
 }
 
@@ -175,7 +210,7 @@ func TestTooExpensiveForPit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One call reserves 0.002 dollars for the output and less than that for the input.
-	for budget, want := range map[string]string{"0.01": "one call can cost", "0.06": "Attention: one call can cost", "1": ""} {
+	for budget, want := range map[string]string{"0.01": "one call can cost", "0.12": "Attention: one call can cost", "1": ""} {
 		t.Run(budget, func(t *testing.T) {
 			*calls = 0
 			changed := strings.Replace(string(text), `"models"`, `"monthly_budget": `+budget+`, "models"`, 1)
