@@ -126,6 +126,19 @@ func (c *Client) Item(ctx context.Context, number int) (domain.Item, error) {
 	return it, nil
 }
 
+// page is a text that GitHub sends as HTML and not as JSON.
+type page string
+
+func (*page) accept() string { return "application/vnd.github.html+json" }
+
+// Readme returns the README of the default branch as GitHub shows it. In a private repository, the App needs a
+// permission for it. Otherwise the error is ErrForbidden or ErrNotFound.
+func (c *Client) Readme(ctx context.Context) (string, error) {
+	var html page
+	_, err := c.do(ctx, http.MethodGet, c.path("/readme"), nil, &html)
+	return string(html), err
+}
+
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
 // pages reads a list to its end.
