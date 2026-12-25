@@ -416,12 +416,13 @@ Reasons: `REQUIREMENT_FAILURE`, `CROSS_PR_REQUIREMENT_FAILURE`, `TEXT_CONFLICT`,
 - Escape mentions and links in bot comments.
 - Containers are not a perfect boundary, so Pit builds and runs only PRs from branches in the same repository. It never fetches or runs code from a fork.
 - The policy file is on the computer that runs Pit, never in the tested repository. Otherwise a PR could add an approver or send the AI key to another server. The `policy/` folder here holds only an example.
+- The page of `./setup` creates the GitHub App and gets its private key. Only this computer can open it, with a secret address from the terminal. A code from GitHub counts only with the random state of the last form, so that a website cannot make Pit use an App of somebody else. The page never shows a key and never overwrites a file.
 - Checks used in the evaluation stay in a private place, because this repository is public.
 
 ## 11. Code structure and maintainability
 
 ```
-engine/cmd/{engine,runner}
+engine/cmd/{engine,setup,modeltest,runner}
 engine/internal/domain     pure rules: states, warnings, scoring, queue order, failure search
 engine/internal/{intake,jobs,queue,store,github,comments,notify,ai}
 engine/internal/analysis   clause drafts, clash suggestions

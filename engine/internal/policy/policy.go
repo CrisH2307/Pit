@@ -17,8 +17,8 @@ import (
 
 // Policy holds the rules. It does not change while Pit runs.
 type Policy struct {
-	Approvers []string `json:"approvers"` // GitHub names
-	AI        *AI      `json:"ai"`        // Nil: Pit sends nothing to an AI.
+	Approvers []string `json:"approvers"`   // GitHub names
+	AI        *AI      `json:"ai,omitzero"` // Nil: Pit sends nothing to an AI.
 }
 
 // AI says which provider Pit may use and how much it may spend. All money is in US dollars.
@@ -47,6 +47,11 @@ func Load(path string) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
+	return Parse(data)
+}
+
+// Parse reads the text of a policy file.
+func Parse(data []byte) (*Policy, error) {
 	var p Policy
 	// Version 2 of the package also refuses a name that appears twice, wrong upper or lower case, and more text
 	// after the end.

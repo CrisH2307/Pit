@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up Pit</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d0d7de, #3d444d); --soft: light-dark(#59636e, #9198a1); --main: light-dark(#1f6feb, #4493f8); }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem 4rem; }
+h1 { font-size: 1.6rem; margin-bottom: .25rem; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 1.25rem 0; padding: .5rem 1.25rem 1.25rem; min-width: 0; }
+legend { font-weight: 600; padding: 0 .4rem; }
+label { display: block; margin-top: 1rem; font-weight: 500; }
+label.tick { display: flex; gap: .6rem; align-items: baseline; font-weight: 400; }
+small { display: block; color: var(--soft); font-weight: 400; }
+input:not([type=checkbox]) { font: inherit; width: 100%; box-sizing: border-box; padding: .45rem .6rem; margin-top: .25rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0 1rem; }
+button, .button { font: inherit; font-weight: 600; display: inline-block; padding: .55rem 1.1rem; border: 0; border-radius: 6px; background: #1f6feb; color: #fff; cursor: pointer; text-decoration: none; }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+.error { border: 1px solid light-dark(#cf222e, #f85149); border-radius: 8px; padding: .75rem 1rem; }
+pre { border: 1px solid var(--line); border-radius: 6px; padding: .75rem; overflow-x: auto; }
+a { color: var(--main); }
+form:not(:has(#ai:checked)) .ai { display: none; }
+</style>
+</head>
+<body>
+<h1>Set up Pit</h1>
+{{with .Error}}<p class="error" role="alert"><strong>Not done yet.</strong> {{.}}</p>{{end}}
+
+{{with .Form}}
+<p>Pit creates its own GitHub App and writes its settings on this computer. Nothing is sent before you click on the next page.</p>
+<form method="post" autocomplete="off">
+<fieldset>
+<legend>Repository</legend>
+<label>Name of the repository
+<small>For example <code>octocat/shop</code>. Begin with one where mistakes do not matter.</small>
+<input name="repo" value="{{.Repo}}" required spellcheck="false" autocapitalize="off"></label>
+<label class="tick"><input type="checkbox" name="organization" {{if .Organization}}checked{{end}}>
+<span>It belongs to an organization, and not to my own account.</span></label>
+<label>Who may approve requirements?
+<small>Your own GitHub name, and the names of others with a space between them.</small>
+<input name="approvers" value="{{.Approvers}}" required spellcheck="false" autocapitalize="off"></label>
+<label class="tick"><input type="checkbox" name="readme" {{if .Readme}}checked{{end}}>
+<span>The repository is private, and Pit may read its files.
+<small>Pit reads only the README, when somebody writes <code>/pit baseline</code>. In a public repository, it needs no tick.</small></span></label>
+</fieldset>
+<fieldset>
+<legend>AI</legend>
+<label class="tick"><input type="checkbox" name="ai" id="ai" {{if .AI}}checked{{end}}>
+<span>Use an AI. <small>Without one, Pit finds no clashes.</small></span></label>
+<div class="ai">
+<label>Address
+<small>Of an OpenAI-compatible server, for example <code>https://example.com/v1</code></small>
+<input name="address" value="{{.Address}}" spellcheck="false" autocapitalize="off"></label>
+<label>Key
+<small>It goes into the file <code>~/.pit/ai-key</code>. Leave it empty if your server needs none.</small>
+<input name="ai_key" type="password" autocomplete="off"></label>
+<div class="two">
+<label>Model
+<input name="model" value="{{.Model}}" spellcheck="false" autocapitalize="off"></label>
+<label>Model name in its answers
+<input name="answers" value="{{.Answers}}" placeholder="the same" spellcheck="false" autocapitalize="off"></label>
+<label>Price of the input
+<small>US dollars per million tokens</small>
+<input name="input_price" value="{{.InputPrice}}" inputmode="decimal"></label>
+<label>Price of the output
+<small>US dollars per million tokens</small>
+<input name="output_price" value="{{.OutputPrice}}" inputmode="decimal"></label>
+<label>Budget
+<small>US dollars per month</small>
+<input name="budget" value="{{.Budget}}" inputmode="decimal"></label>
+<label>Longest answer
+<small>Tokens. Below 3000, answers can be cut and lost.</small>
+<input name="max_output" value="{{.MaxOutput}}" inputmode="numeric"></label>
+</div>
+<label class="tick"><input type="checkbox" name="private" {{if .Private}}checked{{end}}>
+<span>Send text also if the repository is private.
+<small>Do this only if the provider does not keep your text and does not train on it.</small></span></label>
+</div>
+</fieldset>
+<button>Next</button>
+</form>
+{{end}}
+
+{{with .Confirm}}
+<p>GitHub now asks you to create a <strong>private App</strong> for <strong>{{.Form.Repo}}</strong>. You can change its name there.</p>
+<p>The App may read and write <strong>issues</strong> and <strong>pull requests</strong>{{if .Form.Readme}}, and read <strong>files</strong>{{end}}. It cannot change code.</p>
+<form method="post" action="{{.Target}}">
+<input type="hidden" name="manifest" value="{{.Manifest}}">
+<button>Create the App on GitHub</button>
+</form>
+<p><a href="{{.Back}}">Start again</a></p>
+{{end}}
+
+{{with .Finished}}
+<p>The App exists, and its key and your policy file are in <code>~/.pit</code>. Two steps are left:</p>
+<p><strong>1.</strong> Install the App. Choose <strong>Only select repositories</strong> and then <strong>{{.Repo}}</strong>.</p>
+<p><a class="button" href="{{.Install}}">Install the App on GitHub</a></p>
+<p><strong>2.</strong> Go back to the terminal. It shows the commands that start Pit.</p>
+{{end}}
+</body>
+</html>

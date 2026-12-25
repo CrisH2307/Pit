@@ -77,7 +77,7 @@ type Client struct {
 	blocked atomic.Pointer[time.Time] // No requests before this time.
 }
 
-var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+var repoName = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$`)
 
 // New checks the settings. It sends nothing yet.
 func New(base, appID string, keyPEM []byte, repo string) (*Client, error) {
