@@ -412,6 +412,23 @@ func TestPitWaitsForARunningComparison(t *testing.T) {
 	p.shows(pr, in)
 }
 
+func TestThePullRequestSeesTheEndOfAComparisonByAnotherIssue(t *testing.T) {
+	for reason, want := range map[string]string{"": "/pit queue ", "the AI took too long": "- Requirement #1 was not compared with #3.1."} {
+		p := start(t)
+		p.approved("Users can log in")
+		pr := p.open(true, "Requirement: #1")
+		compare := p.runner.Handlers[store.Compare]
+		delete(p.runner.Handlers, store.Compare)
+		n := p.issue("Users can print")
+		p.say(n, "/pit approve "+p.code(n, "approve"))
+		p.shows(pr, "- Pit compares requirement #1 with other requirements.")
+		p.ai.reason = reason
+		p.runner.Handlers[store.Compare] = compare
+		p.work()
+		p.shows(pr, want)
+	}
+}
+
 func TestFilesThatNeedAnAck(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files []githubtest.File
