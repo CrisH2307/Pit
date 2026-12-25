@@ -155,6 +155,8 @@ Most prepared issues are one short clause. Real issues have more, so expect more
 
 You can write your own cases in the form of [`cases.json`](engine/cmd/modeltest/cases.json), for example with the real rules of your product. Save them as `~/.pit/cases.json` and add `-e PIT_CASES_FILE=/config/cases.json` before `--entrypoint`. The model must then find 9 of 10 clashes. It may give one false warning per 14 issues, and have no result for one of 20. With fewer issues, none is allowed.
 
+To see if your model finds more clashes when a question has fewer old clauses, add `-e PIT_GROUP_SIZE=10` before `--entrypoint`. The test then asks 5 questions for each issue instead of one, about 360 in total, so it takes longer and costs more. Pit itself always uses 50. This is only a measurement.
+
 ### Commands
 
 An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve`, `retire` and `dismiss` work now, the others come with later versions. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.

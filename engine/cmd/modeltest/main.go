@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -136,11 +137,20 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 	if err != nil {
 		return fmt.Errorf("PIT_CASES_FILE: %w", err)
 	}
+	size := compare.GroupSize
+	if v := getenv("PIT_GROUP_SIZE"); v != "" {
+		if size, err = strconv.Atoi(v); err != nil || size < 1 || size > compare.GroupSize {
+			return fmt.Errorf("PIT_GROUP_SIZE must be a number from 1 to %d", compare.GroupSize)
+		}
+	}
 	model := &patient{
 		client: ai.New(*rules.AI, key, nil, nil, slog.New(slog.DiscardHandler)), out: out, sleep: sleep,
 		perDay: int64(min(*rules.AI.MonthlyBudget*1e6, 1e12)) / 10,
 	}
 	fmt.Fprintf(out, "Model: %s. %d issues, %d clauses that count already.\n", rules.AI.Models[0].Name, len(c.Issues), len(c.Baseline))
+	if size < len(c.Baseline) {
+		fmt.Fprintf(out, "Each question has at most %d of these clauses, so an issue needs %d questions.\n", size, (len(c.Baseline)+size-1)/size)
+	}
 
 	var found, clashes, wrong, broken int
 	missed := "" // an issue that the model must not miss
@@ -151,7 +161,7 @@ func run(ctx context.Context, getenv func(string) string, out io.Writer, sleep f
 	for i, it := range c.Issues {
 		fmt.Fprintf(out, "\n%d of %d. %s\n", i+1, len(c.Issues), it.Title+it.Clause)
 		number := len(c.Baseline) + i + 1
-		warned, complete, reason, err := warnings(ctx, out, model, number, it, c.Baseline)
+		warned, complete, reason, err := warnings(ctx, out, model, number, it, c.Baseline, size)
 		if err != nil {
 			total()
 			return err
@@ -232,7 +242,7 @@ func load(path string) (c cases, err error) {
 
 // warnings does the same steps as Pit: it lets the AI read the clauses out of a text, and then compare them. It
 // returns the numbers of the baseline clauses with a warning and if the whole answer was usable, or a reason why there is no result.
-func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, it issue, baseline []string) (warned []int, complete bool, reason string, err error) {
+func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, it issue, baseline []string, size int) (warned []int, complete bool, reason string, err error) {
 	clauses := []string{it.Clause}
 	if it.Text != "" {
 		text := domain.IssueText(it.Title, "<p>"+strings.ReplaceAll(html.EscapeString(it.Text), "\n\n", "</p><p>")+"</p>")
@@ -251,14 +261,18 @@ func warnings(ctx context.Context, out io.Writer, model compare.AI, number int, 
 	for i, c := range baseline {
 		old = append(old, store.Clause{ClauseRef: domain.ClauseRef{Issue: i + 1, Position: 1}, Text: c})
 	}
-	list, complete, answer, err := compare.Ask(ctx, model, ai.Question{}, number, &store.Requirement{Clauses: clauses}, old)
-	if err != nil || answer.Reason != "" {
-		return nil, false, answer.Reason, err
-	}
-	for _, c := range list {
-		fmt.Fprintf(out, "  #%d.%d and %s: %s\n", number, c.Position, c.Old.ClauseRef, c.Why)
-		if !slices.Contains(warned, c.Old.Issue) {
-			warned = append(warned, c.Old.Issue)
+	complete = true
+	for group := range slices.Chunk(old, size) {
+		list, all, answer, err := compare.Ask(ctx, model, ai.Question{}, number, &store.Requirement{Clauses: clauses}, group)
+		if err != nil || answer.Reason != "" {
+			return nil, false, answer.Reason, err
+		}
+		complete = complete && all
+		for _, c := range list {
+			fmt.Fprintf(out, "  #%d.%d and %s: %s\n", number, c.Position, c.Old.ClauseRef, c.Why)
+			if !slices.Contains(warned, c.Old.Issue) {
+				warned = append(warned, c.Old.Issue)
+			}
 		}
 	}
 	return warned, complete, "", nil
