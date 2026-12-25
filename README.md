@@ -73,7 +73,7 @@ docker compose up -d
 docker compose logs -f pit
 ```
 
-The first build takes about 5 minutes. The second command checks if your AI model finds clashes, see [Test your model](#test-your-model). Skip it without an AI. If all is well, the log says `engine started` and shows no `ERROR` in the next minute. Then stop watching with Ctrl+C. Pit continues to run. Otherwise, the error names what is wrong. Change it and run `docker compose up -d --force-recreate` again.
+The first build takes about 5 minutes. The second command checks if your AI model finds clashes, see [Test your model](#test-your-model). Skip it without an AI. If all is well, the log says `engine started` and shows no `ERROR` in the next minute. Press Ctrl+C to stop watching. Pit continues to run. If there is an error, in the log or from Docker itself, it names what is wrong. Press Ctrl+C, correct it, run `docker compose up -d --force-recreate`, and look at the log again.
 
 **6. Write down what already exists.** This step matters most. Pit only knows clauses that somebody approved, so on the first day it can find no clash. Open an issue for each important rule of your product, with a list like this:
 
