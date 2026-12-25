@@ -22,10 +22,10 @@ func list(rules ...string) string { return `{"rules": [` + strings.Join(rules, "
 func TestParse(t *testing.T) {
 	const readme, issue = "Invoices stay for 7 years.", "Only the owner sees an invoice."
 	good := one("Invoices are kept\n for 7 years.", "README", "Invoices stay for\n7 years.")
-	rules, dropped, err := parse(list(good, one("Private invoices.", "#5", issue)), texts)
+	rules, err := parse(list(good, one("Private invoices.", "#5", issue)), texts)
 	want := []store.Rule{{Text: "Invoices are kept for 7 years.", Source: "README", Quote: readme}, {Text: "Private invoices.", Source: "#5", Quote: issue}}
-	if err != nil || dropped != 0 || !slices.Equal(rules, want) {
-		t.Fatalf("got %+v, %d, %v", rules, dropped, err)
+	if err != nil || !slices.Equal(rules, want) {
+		t.Fatalf("got %+v, %v", rules, err)
 	}
 	for name, bad := range map[string]string{
 		"invented quote":     one("r", "README", "Invoices stay for 8 years."),
@@ -39,25 +39,30 @@ func TestParse(t *testing.T) {
 		"the same rule":      good,
 		"over two sentences": one("r", "README", "Invoices 7 years."),
 	} {
-		rules, dropped, err := parse(list(good, bad), texts)
-		if err != nil || dropped != 1 || len(rules) != 1 {
-			t.Errorf("%s: got %+v, %d, %v", name, rules, dropped, err)
+		if rules, err := parse(list(good, bad), texts); err != nil || len(rules) != 1 {
+			t.Errorf("%s: got %+v, %v", name, rules, err)
+		}
+		if rules, err := parse(list(bad), texts); bad != good && err == nil {
+			t.Errorf("%s: an answer with only this gives %+v", name, rules)
 		}
 	}
 	for name, text := range map[string]string{
 		"no JSON": "Here are the rules", "no list": `{}`, "null": `{"rules": null}`, "unknown name": `{"rules": [], "sure": 1}`,
 		"wrong type": `{"rules": ["a"]}`, "two objects": list() + list(),
 	} {
-		if _, _, err := parse(text, texts); err == nil {
+		if _, err := parse(text, texts); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+	if rules, err := parse(list(), texts); err != nil || len(rules) != 0 {
+		t.Errorf("an empty list gives %+v, %v", rules, err)
 	}
 	var many []string
 	for i := range 25 {
 		many = append(many, one(fmt.Sprint("rule ", i), "README", readme))
 	}
-	if rules, dropped, err := parse(list(many...), texts); err != nil || len(rules) != 20 || dropped != 5 {
-		t.Errorf("got %d rules, %d dropped, %v", len(rules), dropped, err)
+	if rules, err := parse(list(many...), texts); err != nil || len(rules) != 20 {
+		t.Errorf("got %d rules, %v", len(rules), err)
 	}
 }
 

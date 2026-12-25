@@ -3,6 +3,7 @@ package comment
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -136,7 +137,7 @@ func proposal(v View) string {
 	list, from := "## Requirements\n\n", ""
 	for i, one := range p.Rules {
 		number := fmt.Sprintf("%d. ", i+1)
-		list += wrap(number, one.Text)
+		list += number + escape(one.Text) + "\n"
 		from += wrap(number+one.Source+": ", one.Quote)
 	}
 	return fmt.Sprintf("\n\n**Proposed rules.** The AI found these rules. They can be wrong, and they do not count yet. "+
@@ -144,6 +145,28 @@ func proposal(v View) string {
 		"Pit then shows them as a draft, and an approver accepts it with the command that has the word `baseline`.\n\n%s\n\n"+
 		"Where they come from, word for word:\n\n%s\n\nPit read: `%s`. Long texts are cut.",
 		fenced(list), fenced(from), strings.Join(p.Read, "`, `"))
+}
+
+var (
+	startMark = regexp.MustCompile(`^([>#+-]|\d+[.)] )`) // It would start a quote, a heading or a list.
+	special   = regexp.MustCompile(`[\\<*~]|\b_+|_+\b`)
+)
+
+// escape prepares a text for a copy into an issue, so that GitHub shows it there word for word. It is one line,
+// because the start of a second line could have a meaning too. GitHub changes nothing between two backticks.
+func escape(text string) string {
+	parts := strings.Split(text, "`")
+	for i := range parts {
+		if i%2 == 0 || i == len(parts)-1 {
+			parts[i] = special.ReplaceAllStringFunc(parts[i], func(s string) string { return `\` + strings.Join(strings.Split(s, ""), `\`) })
+		}
+	}
+	text = strings.Join(parts, "`")
+	if m := startMark.FindString(text); m != "" {
+		m = strings.TrimSpace(m)
+		text = m[:len(m)-1] + `\` + text[len(m)-1:]
+	}
+	return text
 }
 
 func pull(v View) string {
