@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	landAgain = 5 * time.Second // until the next request to move the target branch
+	landAgain = 5 * time.Second // until the next look
 	maxTries  = 5               // how often GitHub may answer without a move
 )
 
@@ -31,7 +31,7 @@ func prepare(ctx context.Context, gh Git, db *store.Store, n now, wasPassed bool
 		if err != nil {
 			return nil, 0, fmt.Errorf("read #%d before landing: %w", number, err)
 		}
-		if !fresh.Same(known) {
+		if !fresh.Same(known) && !(fresh.State == domain.Gone && known.State == domain.Gone) {
 			changed = append(changed, id)
 		}
 	}
@@ -72,6 +72,11 @@ func land(ctx context.Context, gh Git, t *store.Test) (result, time.Duration, er
 		}, 0, nil
 	}
 	switch {
+	case gone && t.Tries < maxTries:
+		if err := gh.CheckRepo(ctx); err != nil {
+			return nil, 0, err
+		}
+		return func(tx pgx.Tx) error { return store.CountTry(ctx, tx, t.ID) }, landAgain, nil
 	case gone:
 		return stop(store.MovedBack)
 	case at == t.BaseSHA && t.Tries >= maxTries:

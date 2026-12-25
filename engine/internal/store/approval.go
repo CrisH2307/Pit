@@ -169,15 +169,20 @@ func saveLinks(ctx context.Context, tx pgx.Tx, workItemID int64, issues []int) e
 
 // Landed is called once, when Pit first sees that a pull request was merged. If this was into the target branch,
 // the requirements that it names become active if an approver accepted their current text before that. Now holds what GitHub says about these issues after the
-// merge. It must run inside Finish.
+// merge. If Pit itself merged this commit, FinishLanding makes the requirements active, and only the ones that the
+// approver saw. It must run inside Finish.
 func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, pr domain.Item, now map[int]domain.Item) error {
 	if err := LockClauses(ctx, tx); err != nil {
 		return err
 	}
+	seen, byPit, err := landedByPit(ctx, tx, workItemID, pr.HeadSHA)
+	if err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `
 		UPDATE links l SET landed_at = $3 FROM work_items pr JOIN repos r ON r.id = pr.repo_id
-		WHERE pr.id = $1 AND l.work_item_id = pr.id AND r.target_branch = $2 AND $2 <> ''
-		RETURNING issue, (SELECT id FROM work_items w WHERE w.repo_id = pr.repo_id AND w.number = issue)`, workItemID, pr.BaseBranch, pr.MergedAt)
+		WHERE pr.id = $1 AND l.work_item_id = pr.id AND r.target_branch = $2 AND $2 <> '' AND (NOT $4 OR issue = ANY(coalesce($5::int[], '{}')))
+		RETURNING issue, (SELECT id FROM work_items w WHERE w.repo_id = pr.repo_id AND w.number = issue)`, workItemID, pr.BaseBranch, pr.MergedAt, byPit, seen)
 	if err != nil {
 		return err
 	}
@@ -186,7 +191,7 @@ func Landed(ctx context.Context, tx pgx.Tx, workItemID int64, pr domain.Item, no
 		ID     *int64
 	}
 	links, err := pgx.CollectRows(rows, pgx.RowToStructByPos[link])
-	if err != nil {
+	if err != nil || byPit {
 		return err
 	}
 	var changed []int64

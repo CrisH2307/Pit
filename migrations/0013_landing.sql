@@ -8,6 +8,7 @@ ALTER TABLE candidates DROP CONSTRAINT candidates_result_check;
 ALTER TABLE candidates ADD CONSTRAINT candidates_result_check
     CHECK (result IN ('', 'dropped', 'conflict', 'fail', 'flaky', 'error', 'landed'));
 ALTER TABLE candidates ADD COLUMN target text NOT NULL DEFAULT '';        -- the target branch
+UPDATE candidates c SET target = r.target_branch FROM repos r WHERE r.id = c.repo_id;
 -- Pit decided to move the target branch to the merge commit. From here on, only the target branch can stop it.
 ALTER TABLE candidates ADD COLUMN landing_at timestamptz;
 ALTER TABLE candidates ADD COLUMN tries int NOT NULL DEFAULT 0;           -- how often GitHub got the request and answered

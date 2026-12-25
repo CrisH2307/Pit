@@ -84,7 +84,7 @@ If tests fail, Pit looks at the finished runs for exactly the current commit of 
 
 The steps are the ones of section 3.3 of the spec:
 
-1. Pit reads `main`, the pull request, the text of its requirements, the runs and the policy file again. If only `main` or the policy file changed, it makes a new merge commit and tests that. If something changed that the approver has not seen, the pull request leaves the queue.
+1. Pit reads `main`, the pull request, the text of its requirements and the runs again. It reads the policy file only at its start. If only `main` or the list of workflows changed, it makes a new merge commit and tests that. If something changed that the approver has not seen, the pull request leaves the queue.
 2. In one transaction, Pit checks the warnings, comparisons and approvals again and saves what it is going to do.
 3. Pit moves `main` with `force=false`. GitHub refuses this if `main` moved in the meantime. If GitHub refuses it although `main` did not move, Pit waits a few seconds and tries again, at most five times.
 4. Pit reads `main` back, saves the landing, makes the new clauses active, and deletes the branch.

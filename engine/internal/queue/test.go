@@ -27,6 +27,7 @@ type Git interface {
 	Contains(ctx context.Context, sha, old string) (bool, error)
 	MoveBranch(ctx context.Context, name, sha string) error
 	Item(ctx context.Context, number int) (domain.Item, error)
+	CheckRepo(ctx context.Context) error
 }
 
 const (

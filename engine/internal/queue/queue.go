@@ -27,7 +27,8 @@ type State struct {
 	Test    *store.Test  // Nil: it waits for its turn.
 	Pause   *store.Pause // Nil: the queue works.
 	Repair  bool         // It goes first and repairs the target branch.
-	Landed  string       // the merge commit, if Left says that it landed
+	Landed  string       // the merge commit, if Pit merged it or an earlier commit of it
+	Whole   bool         // Landed has its newest commit.
 	Missing []string     // what somebody must repair
 	Waiting []string     // what Pit still does
 	Accept  []string     // what an approver must accept
@@ -90,7 +91,7 @@ func Look(ctx context.Context, tx pgx.Tx, workItemID int64, q *policy.Queue) (*S
 	landed := e != nil && e.Result == store.EntryLanded
 	switch {
 	case landed && (c.State == domain.Merged || c.State == domain.Open && c.HeadSHA == e.HeadSHA):
-		return &State{Left: e.Result, Landed: e.MergeSHA, Item: c.Item}, nil
+		return &State{Left: e.Result, Landed: e.MergeSHA, Whole: c.HeadSHA == e.HeadSHA, Item: c.Item}, nil
 	case c.State == domain.Merged && c.BaseBranch == c.Target:
 		return &State{Item: c.Item}, nil
 	case c.State != domain.Open:

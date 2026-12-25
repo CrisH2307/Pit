@@ -216,20 +216,22 @@ func pull(v View) string {
 		". For something that exists now, an approver can add the word `baseline` to the approve command on the issue."
 }
 
-// queued says if the pull request is in the queue, or what it needs for that.
+// queued says if the pull request is in the queue, what it needs for that, or how it was merged.
 func queued(s *queue.State) string {
 	if s == nil {
 		return ""
 	}
 	switch {
+	case s.Test != nil && s.Test.Landing:
+		return fmt.Sprintf("\n\n**Pit is merging this pull request.** Its merge with the target branch passed all workflows, commit `%.7s`. Newer commits are not included.", s.Test.MergeSHA)
+	case s.Item.State == domain.Merged && s.Landed != "" && !s.Whole:
+		return fmt.Sprintf("\n\n**Partly tested.** Pit merged an earlier commit of this pull request with commit `%.7s`. The newer commits were merged without the queue, so Pit did not test the result.", s.Landed)
 	case s.Item.State == domain.Merged && s.Landed == "":
 		return "\n\n**Merged without the queue**, so Pit did not test the result."
 	case s.Item.State == domain.Merged:
 		return fmt.Sprintf("\n\n**Merged by Pit** with commit `%.7s`, after it passed all workflows.", s.Landed)
-	case s.Landed != "" && s.Code+strings.Join(append(s.Missing, s.Waiting...), "") == "":
+	case s.Landed != "" && s.Whole:
 		return fmt.Sprintf("\n\n**Merged by Pit** with commit `%.7s`, after it passed all workflows. GitHub does not show it as merged yet.", s.Landed)
-	case s.Test != nil && s.Test.Landing:
-		return fmt.Sprintf("\n\n**Pit is merging this pull request.** Its merge with the target branch passed all workflows, commit `%.7s`. Newer commits are not included.", s.Test.MergeSHA)
 	case !s.Since.IsZero():
 		return "\n\n**In the merge queue** since " + s.Since.UTC().Format("2006-01-02 15:04") + " UTC. " + progress(s) +
 			" A new commit, another target branch or a change of its requirements takes it out. An approver can write `/pit hold <reason>`."
@@ -275,9 +277,9 @@ func progress(s *queue.State) string {
 func paused(p *store.Pause) string {
 	switch p.Reason {
 	case store.Broken:
-		return fmt.Sprintf("the target branch fails its own workflows at commit `%.7s` ([run](%s)). If this pull request repairs it, an approver writes `/pit queue repair`. If it is repaired already, an approver writes `/pit resume`.", p.SHA, p.URL)
+		return fmt.Sprintf("the target branch fails its own workflows at commit `%.7s` ([run](%s)). If this pull request repairs it, an approver writes `/pit queue repair`. If it is already repaired, an approver writes `/pit resume`.", p.SHA, p.URL)
 	case store.Refused:
-		return "GitHub did not let Pit change the target branch. Does the rule for this branch have the App as an exception? After the repair, an approver writes `/pit resume`."
+		return "GitHub did not let Pit change the target branch. Check that the rule for this branch has the App as an exception. Then an approver writes `/pit resume`."
 	}
 	return "the target branch lost commits, or it is gone. Somebody must look at it. Then an approver writes `/pit resume`."
 }

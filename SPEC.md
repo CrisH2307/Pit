@@ -102,7 +102,7 @@ Do not use the pull request merge endpoint. It can check the PR head but not the
 3. Fetch `main`, the PR, its requirement issues and the runs again. If one differs from what Pit knows, save it first and look again.
 4. In one transaction: lock the clauses, recheck all inputs, check that there is no open early warning and no unfinished comparison that nobody acknowledged, and save the time as the land intent. From here on, nothing about the PR stops the landing, not even `/pit hold`.
 5. Update `main` to the tested SHA using the update-reference API with `force=false`. GitHub rejects this if it is not a fast-forward.
-6. Read `main` back. In one transaction, record the landing, activate the requirement revisions that the approver saw, and retire the clauses they supersede. If GitHub refused step 5 although `main` did not move, try the same SHA again, at most five times (`docs/adr/0001-landing.md`).
+6. Read `main` back. In one transaction, record the landing, activate the requirement revisions that the approver saw, and retire the clauses they supersede. If a newer revision became active in the meantime, that one stays. If GitHub refused step 5 although `main` did not move, try the same SHA again, at most five times (`docs/adr/0001-landing.md`).
 
 | Event | Response |
 |---|---|
@@ -247,7 +247,7 @@ Never escalate on the model's own confidence. The dangerous error is a cheap mod
 
 | Cause | How it is recognised | Action |
 |---|---|---|
-| `main` is broken | Base fails its own checks | Pause the queue, notify, blame nobody. For a PR in the queue, an approver can write `/pit queue repair`. It goes first, and it lands only if its own full suite passes. This ends the pause, and so does `/pit resume`. If no finished run tells the state of `main`, say so |
+| `main` is broken | Base fails its own checks | Pause the queue, notify, blame nobody. For a PR in the queue, an approver can write `/pit queue repair`. It goes first, and it lands only if its own full suite passes. This ends the pause, and so does `/pit resume`. If no finished run tells the state of `main`, say so. If the landing of a repair fails, that reason takes the place of the broken `main`, and only `/pit resume` helps |
 | The PR broke it | Fails alone on a healthy base | Handover note |
 | Two PRs clash | Pass alone, fail together | Hold both, notify |
 | Flaky test | Somebody started the run again, and it did not fail | Block landing, mark `flaky` |

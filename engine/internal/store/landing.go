@@ -41,7 +41,10 @@ func FinishLanding(ctx context.Context, tx pgx.Tx, t *Test, requirements []int64
 		if err != nil {
 			return err
 		}
-		if r.Active {
+		// While GitHub was slow, a newer text of the issue can have become active. That one stays.
+		if now, err := requirement(ctx, tx, issue); err != nil {
+			return err
+		} else if now.Active {
 			continue
 		}
 		more, err := Activate(ctx, tx, issue, r)
@@ -59,6 +62,30 @@ func FinishLanding(ctx context.Context, tx pgx.Tx, t *Test, requirements []int64
 		return nil
 	}
 	return ClausesChanged(ctx, tx, changed...)
+}
+
+// landedByPit reports if Pit moved the target branch to exactly this commit of a pull request, or does it now. It
+// returns the issues with the requirements that the approver saw.
+func landedByPit(ctx context.Context, tx pgx.Tx, workItemID int64, head string) (issues []int, ok bool, err error) {
+	var facts string
+	err = tx.QueryRow(ctx, `
+		SELECT facts FROM candidates c JOIN queue_entries e ON e.id = entry_id JOIN queue_codes USING (code)
+		WHERE e.work_item_id = $1 AND c.head_sha = $2 AND landing_at IS NOT NULL AND c.result IN ('', 'landed')
+		ORDER BY c.id DESC LIMIT 1`, workItemID, head).Scan(&facts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("find the landing of item %d: %w", workItemID, err)
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT number FROM requirements r JOIN work_items w ON w.id = r.work_item_id
+		WHERE r.id IN (SELECT jsonb_array_elements_text(CASE jsonb_typeof($1::jsonb->'Requirements') WHEN 'array' THEN $1::jsonb->'Requirements' ELSE '[]' END)::bigint)`, facts)
+	if err != nil {
+		return nil, false, err
+	}
+	issues, err = pgx.CollectRows(rows, pgx.RowTo[int])
+	return issues, true, err
 }
 
 // Pause is a time in which Pit merges nothing.
@@ -90,11 +117,13 @@ func Paused(ctx context.Context, q querier, workItemID int64) (*Pause, error) {
 	return &p, nil
 }
 
-// PauseQueue stops the queue of the repository of an item. If it is paused already, the first reason stays.
+// PauseQueue stops the queue of the repository of an item. A reason that only a person can solve takes the place of a
+// broken target branch. Otherwise a repair would be tested again and again.
 func PauseQueue(ctx context.Context, tx pgx.Tx, workItemID int64, p Pause) error {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO pauses (repo_id, reason, sha, url) SELECT repo_id, $2, $3, $4 FROM work_items WHERE id = $1
-		ON CONFLICT DO NOTHING`, workItemID, p.Reason, p.SHA, p.URL); err != nil {
+		ON CONFLICT (repo_id) WHERE ended_at IS NULL DO UPDATE SET reason = excluded.reason, sha = excluded.sha, url = excluded.url
+		WHERE pauses.reason = 'broken'`, workItemID, p.Reason, p.SHA, p.URL); err != nil {
 		return fmt.Errorf("pause the queue: %w", err)
 	}
 	return showQueue(ctx, tx, workItemID)

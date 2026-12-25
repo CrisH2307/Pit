@@ -238,7 +238,10 @@ func TestAC35_TheTargetBranchIsBroken(t *testing.T) {
 func TestARepairThatFails(t *testing.T) {
 	p := start(t)
 	p.approved("Users can log in")
-	pr := p.queued()
+	pr := p.open(true, "Requirement: #1")
+	p.say(pr, "/pit queue repair")
+	p.shows(pr, "Put this pull request into the queue first.")
+	p.say(pr, "/pit queue "+p.code(pr, "queue"))
 	p.say(pr, "/pit queue repair")
 	p.shows(pr, "the queue is not paused by a broken target branch")
 	p.look()
@@ -277,6 +280,8 @@ func TestResume(t *testing.T) {
 	p := start(t)
 	p.approved("Users can log in")
 	pr := p.queued()
+	p.say(pr, "/pit resume now")
+	p.shows(pr, "Write only `/pit resume`.")
 	p.say(pr, "/pit resume")
 	p.shows(pr, "The queue is not paused.")
 	p.look()
@@ -386,4 +391,179 @@ func TestAC6_TheAnswerIsLostAndTheBranchGoesOn(t *testing.T) {
 	if top == "" || p.main() != top || !slices.Equal(p.fake.Commit(top).Parents, []string{tested}) || p.results() != "landed" {
 		t.Fatalf("main = %s, results = %q", p.main(), p.results())
 	}
+}
+
+// holdLanding stops the move of the target branch with an outage. The returned function ends it.
+func (p *pit) holdLanding() (release func()) {
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "PATCH" || !strings.Contains(r.URL.Path, "/git/refs/") {
+			return false
+		}
+		w.WriteHeader(503)
+		return true
+	})
+	return func() { p.fake.Fault(nil) }
+}
+
+func TestANewerTextBecomesActiveDuringTheLanding(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	p.queued()
+	p.look()
+	p.finish("success")
+	release := p.holdLanding()
+	p.look()
+	p.edit(1, func(it *domain.Item) { it.Body += " with a phone" })
+	p.say(1, "/pit approve "+p.code(1, "approve")+" baseline")
+	p.shows(1, "**Pit: ACTIVE**", "with a phone")
+	release()
+	p.look()
+	if got := p.results(); got != "landed" {
+		t.Fatalf("results = %q", got)
+	}
+	p.shows(1, "**Pit: ACTIVE**", "with a phone")
+}
+
+func TestARepairThatCannotLand(t *testing.T) {
+	for _, history := range []bool{false, true} {
+		p := start(t)
+		p.approved("Users can log in")
+		p.fake.PushTo("other", "another history")
+		pr := p.queued()
+		p.look()
+		p.mainFails()
+		p.finish("failure")
+		p.look()
+		p.say(pr, "/pit queue repair")
+		p.look()
+		want := "GitHub did not let Pit change the target branch"
+		if history {
+			want = "the target branch lost commits"
+			p.fake.Before(func(r *http.Request) {
+				if r.Method == "PATCH" && strings.Contains(r.URL.Path, "/git/refs/") {
+					p.fake.Rewrite(githubtest.DefaultBranch, p.fake.Branches()["other"])
+				}
+			})
+		}
+		p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Method != "PATCH" || !strings.Contains(r.URL.Path, "/git/refs/") {
+				return false
+			}
+			w.WriteHeader(422)
+			return true
+		})
+		p.finish("success")
+		p.look()
+		p.look()
+		p.shows(pr, in, "**The queue is paused**, because "+want)
+		if got := p.results(); got != "dropped,dropped" {
+			t.Fatalf("results = %q", got)
+		}
+	}
+}
+
+func TestTheIssueOfAnActiveRequirementIsGone(t *testing.T) {
+	p := start(t)
+	n := p.issue("Users can log in")
+	p.say(n, "/pit approve "+p.code(n, "approve")+" baseline")
+	p.fake.Delete(n)
+	p.queued()
+	p.passes()
+	p.look()
+	p.look()
+	if got := p.results(); got != "landed" {
+		t.Fatalf("results = %q", got)
+	}
+}
+
+// After the decision to land, the author names one more requirement.
+func TestARequirementThatNobodySaw(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	other := p.approved("Users can log out")
+	pr := p.queued()
+	p.look()
+	p.finish("success")
+	release := p.holdLanding()
+	p.look()
+	p.fake.Edit(pr, func(it *domain.Item) { it.Body += "\n\nRequirement: #2" })
+	release()
+	p.look()
+	p.sync()
+	p.shows(pr, "**Merged by Pit**")
+	p.shows(1, "**Pit: ACTIVE**")
+	p.shows(other, "**Pit: APPROVED**")
+}
+
+func TestOneWrongNotFound(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.look()
+	moved, lost := false, false
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == "PATCH" {
+			moved = true
+		}
+		if !moved || lost || !strings.HasSuffix(r.URL.Path, "/git/ref/heads/"+githubtest.DefaultBranch) {
+			return false
+		}
+		lost = true
+		w.WriteHeader(404)
+		return true
+	})
+	p.finish("success")
+	p.look()
+	p.sync()
+	p.shows(pr, "**Merged by Pit**")
+	if got := p.results(); !lost || got != "landed" {
+		t.Fatalf("results = %q", got)
+	}
+}
+
+// Pit merged one commit, and an admin merges the newer ones with the button.
+func TestPartlyTested(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.look()
+	p.finish("success")
+	release := p.holdLanding()
+	p.look()
+	p.fake.Push(pr)
+	release()
+	p.look()
+	p.edit(pr, func(it *domain.Item) { it.State = domain.Merged })
+	p.shows(pr, "**Partly tested.**")
+	p.hides(pr, "**Merged by Pit**")
+}
+
+// GitHub shows the merge before Pit reads the target branch back.
+func TestTheMergeIsSeenFirst(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	pr := p.queued()
+	p.look()
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "PATCH" || !strings.Contains(r.URL.Path, "/git/refs/") {
+			return false
+		}
+		p.fake.Do(&silent{header: http.Header{}}, r)
+		w.WriteHeader(502)
+		return true
+	})
+	for p.finish("success"); p.fake.Items()[1].State == domain.Open; {
+		if _, err := p.sql.Exec(t.Context(), `UPDATE jobs SET run_after = now() WHERE state = 'pending' AND kind = 'test'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.tests.Once(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.sync()
+	p.shows(pr, "**Pit is merging this pull request.**")
+	p.hides(pr, "without the queue")
+	p.look()
+	p.shows(pr, "**Merged by Pit**")
+	p.shows(1, "**Pit: ACTIVE**")
 }
