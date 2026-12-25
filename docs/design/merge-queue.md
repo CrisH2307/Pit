@@ -142,6 +142,8 @@ PRs 3 and 4 are `[DEV REVIEW]`. Each one also changes its part of `SPEC.md`.
 
 ## What the guide must tell people
 
+The guide is `docs/merge-queue.md`, and the two rules are in `docs/rulesets/`.
+
 - Give the `GITHUB_TOKEN` of the workflow only read permission
 - A workflow that deploys must not run on `pit/**`
 - A workflow in the policy file must not have `paths`, because then it may not start. A job that is skipped by a condition does not make a run fail, so GitHub still shows success
