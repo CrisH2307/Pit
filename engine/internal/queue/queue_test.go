@@ -32,12 +32,15 @@ import (
 
 const boss = "boss" // the only approver
 
-// model finds a clash if one text contains "delete" and the other one "keep". It can also give no answer.
-type model struct{ reason string }
+// model finds a clash if one text contains "delete" and the other one "keep". It can also give no answer or a fixed one.
+type model struct{ reason, output string }
 
 func (m *model) Ask(_ context.Context, q ai.Question) (ai.Answer, error) {
 	if m.reason != "" {
 		return ai.Answer{Reason: m.reason, Again: time.Hour}, nil
+	}
+	if m.output != "" {
+		return ai.Answer{Output: m.output}, q.Check(m.output)
 	}
 	type clause struct{ ID, Text string }
 	var in struct{ New, Old []clause }
@@ -479,7 +482,9 @@ func TestRefused(t *testing.T) {
 		"- Requirement #1 is not approved.", "- Requirement #3 is retired.", "- Requirement #99 was not found.")
 	p.hides(pr, "- Requirement #2 ")
 
-	p.edit(approved, func(it *domain.Item) { it.Body += " fast" })
+	p.edit(approved, func(it *domain.Item) { it.State = domain.Closed })
+	p.shows(pr, "- Requirement #2 belongs to a closed issue.")
+	p.edit(approved, func(it *domain.Item) { it.State = domain.Open; it.Body += " fast" })
 	p.shows(pr, "- Requirement #2 is not approved.")
 
 	other := p.open(true, "No requirement")
@@ -543,4 +548,23 @@ func TestOffWithoutThePolicy(t *testing.T) {
 			t.Errorf("%s: %q, %v", name, answer, err)
 		}
 	}
+}
+
+func TestPitWaitsForTheFiles(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	delete(p.runner.Handlers, store.ReadFiles)
+	pr := p.open(true, "Requirement: #1")
+	p.shows(pr, "Pit is not ready.", "- Pit reads which files it changes.")
+	p.hides(pr, "/pit queue", "/pit ack")
+}
+
+func TestAnswerThatWasPartlyUsableNeedsAnAck(t *testing.T) {
+	p := start(t)
+	p.approved("Users can log in")
+	p.ai.output = `{"clashes": [{"new": "#2.1", "old": "#1.1", "new_quote": "not in the text", "old_quote": "log in", "why": "x"}]}`
+	p.approved("Users can log out")
+	pr := p.open(true, "Requirement: #2")
+	p.shows(pr, "- A part of the AI's answer about requirement #2 was not usable.")
+	p.code(pr, "ack")
 }

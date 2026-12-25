@@ -48,7 +48,7 @@ These need `/pit ack <code> <reason>`, which also queues the pull request:
 - it has no requirement (choice C)
 - a comparison was not possible, or a part of the AI's answer was not usable. While a comparison still runs, Pit waits for it
 - it changes a protected file (choice B). A file that moved away counts too, and so does a list of files that is too long for GitHub to give completely
-- an earlier run of the same content failed
+- an earlier run of the same content failed (comes with pull request 4 of this plan)
 
 The code works like the one for approvals: it stands for exactly the list that Pit showed, for this commit. A new commit or a new entry in the list makes a new code. Otherwise somebody could accept something that they never saw.
 

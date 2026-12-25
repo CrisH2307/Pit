@@ -25,7 +25,7 @@ type Policy struct {
 // Queue says what must pass before Pit merges a pull request.
 type Queue struct {
 	Workflows      []string `json:"workflows"`       // file names in .github/workflows
-	TimeoutMinutes *int     `json:"timeout_minutes"` // how long Pit waits for them
+	TimeoutMinutes *int     `json:"timeout_minutes"` // how long a test may take, 1 to 1440, or 60 if it is left out
 	// A change of one of these files needs a reason of an approver. "go.mod" is a name in any folder, "db/schema.sql" is
 	// one file, and "db/" is everything in a folder. The folder .github is always protected.
 	ProtectedFiles []string `json:"protected_files"`

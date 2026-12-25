@@ -138,8 +138,8 @@ func show(ctx context.Context, tx pgx.Tx, everywhere bool, issues ...int64) erro
 			OR w.id IN (SELECT work_item_id FROM others)`, issues, everywhere)
 }
 
-// ShowPullsOf asks for new comments on the pull requests that wait for a comparison of an approved requirement with these
-// clauses, because it failed. A draft delays nobody.
+// ShowPullsOf asks for new comments on all pull requests that name an approved requirement or the issues of these clauses.
+// They can wait for a comparison that failed. A draft delays nobody.
 func ShowPullsOf(ctx context.Context, tx pgx.Tx, r *Requirement, left []Clause) error {
 	if !r.Approved {
 		return nil

@@ -25,7 +25,7 @@ type State struct {
 	Missing []string  // what somebody must repair
 	Waiting []string  // what Pit still does
 	Accept  []string  // what an approver must accept
-	Code    string    // for the command. Empty if something is missing or Pit is not ready.
+	Code    string    // for the command. Empty if something is missing, if Pit is not ready, or if it is in the queue.
 
 	item  domain.Item
 	entry int64

@@ -348,7 +348,7 @@ Next: a maintainer decides whether invoices survive deletion
 
 Also publish a check run on the head SHA.
 
-**The queue.** With `queue` in the policy file, the comment on a PR shows everything at once that keeps it out of the queue. If nothing does, it shows `/pit queue <code>`. If an approver must accept something first, it shows the list and `/pit ack <code> <reason>`, which also queues the PR. This list has: no requirement, a comparison that failed, an AI answer that was not completely usable, a protected file, and more files than GitHub lists. A file is protected if it is in `.github/` or if the policy file names it. Its old name counts too after a move.
+**The queue.** With `queue` in the policy file, the comment on a PR shows everything at once that keeps it out of the queue. If nothing does, it shows `/pit queue <code>`. If an approver must accept something first, it shows the list and `/pit ack <code> <reason>`, which also queues the PR. This list has: no requirement, a comparison that failed, an AI answer that was not completely usable, a protected file, and more files than GitHub lists. Later: an earlier run of the same content that failed. A file is protected if it is in `.github/` or if the policy file names it. Its old name counts too after a move.
 
 The code is random and stands for exactly one commit, base branch, set of requirement revisions and list. Without a code, an author could push a commit between the look of the approver and the command. If one of these changes or a warning opens, the PR leaves the queue. A shorter list or a comparison that is still running does not take it out, but Pit does not land it before the comparison ends.
 
