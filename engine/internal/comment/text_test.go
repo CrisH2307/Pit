@@ -73,9 +73,12 @@ func TestOtherTextBelowTheHeading(t *testing.T) {
 }
 
 func TestMistakeInTheForm(t *testing.T) {
-	for name, tc := range map[string]struct{ body, line, list string }{
-		"heading": {"##Requirements\n\n- keep a*b\n- @all two", "##Requirements", "## Requirements\n\n- keep a\\*b\n- @all two"},
-		"list":    {"## Requirements\n\nNever do this:\n1)one\n2)two", "", "## Requirements\n\nNever do this:\n\n- one\n- two"},
+	const line = "This is the line with the mistake:\n\n```\n"
+	for name, tc := range map[string]struct{ body, want, not string }{
+		"heading": {"##Requirements\n\n- one @all", line + "##Requirements\n```\n\nWrite `## Requirements` instead of this line.", "@all"},
+		"both":    {"##Requirements\n\nkeep a*b\n[@all] &copy;", line + "##Requirements\n```\n\nIf these are your rules, replace that part of the issue with this text. Check it first, because Pit guessed where each rule starts.\n\n```\n## Requirements\n\n- keep a\\*b\n- \\[@all] \\&copy;\n```", line + "\n"},
+		"list":    {"## Requirements\n\nNever do this:\n1)one\n2)two", "```\n## Requirements\n\nNever do this:\n\n- one\n- two\n```", line},
+		"example": {"## Requirements\n\n-one\ntwo", byHand, "two"},
 	} {
 		v := view(nil)
 		v.HTML = githubtest.HTML(tc.body)
@@ -86,12 +89,8 @@ func TestMistakeInTheForm(t *testing.T) {
 		v.Requirement = &store.Requirement{Reason: h.Why, TextHash: domain.TextHash(v.Title, v.HTML)}
 		got := Text(v)
 		if !strings.Contains(got, "**Pit: Not analysed**, because "+h.Why+".") || strings.Count(got, h.Why) != 1 ||
-			!strings.Contains(got, "```\n"+tc.list+"\n```") || strings.Contains(got, "It is this line:\n\n```\n"+tc.line+"\n```") != (tc.line != "") {
+			!strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
 			t.Errorf("%s: got\n%s", name, got)
-		}
-		// The person copies the list, and Pit reads it. The small HTML of the test knows no signs before a character.
-		if own, _ := domain.OwnClauses(githubtest.HTML(strings.ReplaceAll(tc.list, "\\", ""))); len(own) != 2 {
-			t.Errorf("%s: the copied list gives %q", name, own)
 		}
 		// Pit saved another reason, for example with an older version or because the AI is busy.
 		v.Requirement.Reason, v.Requirement.Again = "the AI is busy", true
@@ -100,22 +99,48 @@ func TestMistakeInTheForm(t *testing.T) {
 		}
 	}
 	v := view(&store.Requirement{Reason: "no AI is set up"})
-	if got := Text(v); !strings.Contains(got, "```\n## Requirements\n\n- ") {
+	if got := Text(v); !strings.Contains(got, byHand) {
 		t.Errorf("no example in\n%s", got)
+	}
+	// An older version did not know this heading.
+	v.HTML = "<h2>Acceptance Criteria</h2><ul><li>one</li></ul>"
+	v.Requirement.TextHash = domain.TextHash(v.Title, v.HTML)
+	if got := Text(v); !strings.Contains(got, "Edit the list in the issue") || strings.Contains(got, byHand) {
+		t.Errorf("got\n%s", got)
 	}
 }
 
-func TestClauseWithMoreLines(t *testing.T) {
+// The copied list shows the same words on GitHub. The HTML is what cmark-gfm makes out of the text in the comment.
+func TestCopiedListIsWordForWord(t *testing.T) {
+	want := []string{"See [docs](https://x.y) and &copy;", "keep a*b, __init__ and <id>"}
+	text := "- " + escape(want[0]) + "\n- " + escape(want[1]) + "\n"
+	if text != "- See \\[docs](https://x.y) and \\&copy;\n- keep a\\*b, \\_\\_init\\_\\_ and \\<id>\n" {
+		t.Fatal(text)
+	}
+	html := "<h2>Requirements</h2><ul><li>See [docs](<a href=\"https://x.y\">https://x.y</a>) and &amp;copy;</li><li>keep a*b, __init__ and &lt;id&gt;</li></ul>"
+	if got := domain.OwnClauses(html); !slices.Equal(got, want) {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestNotesAboutTheList(t *testing.T) {
 	v := view(&store.Requirement{Clauses: []string{"One.", "Two. -Three."}})
-	v.HTML = "<h2>Requirements</h2><ul><li>One.</li><li>Two.<br>-Three.</li></ul>"
+	v.HTML = "<h2>Requirements</h2><ul><li>One.</li><li>Two.<br>-Three.</li></ul><h2>Acceptance Criteria</h2><ul><li>Four.</li></ul>"
 	v.Requirement.TextHash = domain.TextHash(v.Title, v.HTML)
 	got := Text(v)
-	if warning := strings.Index(got, "`#12.2` has more than one line"); warning < 0 || warning > strings.Index(got, "/pit approve") {
-		t.Fatal(got)
+	for _, note := range []string{"became one clause: `#12.2`.", "The list below `Acceptance Criteria` does not count"} {
+		if i := strings.Index(got, note); i < 0 || i > strings.Index(got, "/pit approve") {
+			t.Errorf("%q is not above the command in\n%s", note, got)
+		}
 	}
 	v.Requirement.ByAI = true
-	if got := Text(v); strings.Contains(got, "more than one line") {
-		t.Fatal(got)
+	if got := Text(v); strings.Contains(got, "became one clause") {
+		t.Error(got)
+	}
+	// The clauses come from an older version, which read the text in another way.
+	v.Requirement.ByAI, v.Requirement.Clauses = false, []string{"One."}
+	if got := Text(v); strings.Contains(got, "#12.2") {
+		t.Error(got)
 	}
 }
 
@@ -166,8 +191,8 @@ func TestProposedRules(t *testing.T) {
 	}
 	// What GitHub makes out of the copied list.
 	html := "<h2>Requirements</h2>\n<ol>\n<li>one</li>\n<li>two</li>\n</ol>"
-	if own, more := domain.OwnClauses(html); !slices.Equal(own, []string{"one", "two"}) || more {
-		t.Errorf("the copied list gives %q, %v", own, more)
+	if own := domain.ReadList(html); !slices.Equal(own.Clauses, []string{"one", "two"}) || own.More {
+		t.Errorf("the copied list gives %+v", own)
 	}
 	v.HTML = html
 	if text := Text(v); strings.Contains(text, "Proposed") {

@@ -73,25 +73,25 @@ func Hash(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// OwnClauses returns the list below a heading "Requirements", or "Acceptance Criteria" if there is no such heading.
-// With it, people write the clauses themselves. The list ends at the next text that is not part of it. A smaller
-// heading can start another part of the list. More reports if there is other text below the heading or in a footnote.
-func OwnClauses(html string) (clauses []string, more bool) {
-	clauses, _, more = ownClauses(html)
-	return clauses, more
+// List is the list below a heading "Requirements", or "Acceptance Criteria" if there is no such heading. With it,
+// people write the clauses themselves.
+type List struct {
+	Clauses []string
+	Long    []int // The numbers of the clauses on more than one line. If a "- " is wrong, two rules can be in one clause.
+	More    bool  // There is other text below the heading, or a footnote.
+	Ignored bool  // There is also a list below "Acceptance Criteria", which does not count.
 }
 
-// LongClauses returns the numbers of the clauses that people wrote on more than one line. A second line can be a rule
-// of its own, if only its "- " is missing or wrong.
-func LongClauses(html string) []int {
-	_, long, _ := ownClauses(html)
-	return long
-}
+// OwnClauses returns the clauses that people wrote themselves.
+func OwnClauses(html string) []string { return ReadList(html).Clauses }
 
-func ownClauses(html string) (clauses []string, long []int, more bool) {
-	level := 0     // of the heading "Requirements". 0: outside
-	last := 0      // the list item of the newest clause
-	ended := false // The list of this heading is complete.
+// ReadList reads the list. It ends at the next text that is not part of it. A smaller heading can start another part
+// of the list.
+func ReadList(html string) (r List) {
+	level := 0       // of the heading "Requirements". 0: outside
+	last := 0        // the list item of the newest clause
+	ended := false   // The list of this heading is complete.
+	outside := false // below a heading "Acceptance Criteria" that does not count
 	found, _ := lines(html)
 	kind := topKind(found)
 	for _, l := range found {
@@ -100,34 +100,37 @@ func ownClauses(html string) (clauses []string, long []int, more bool) {
 		}
 		switch {
 		case l.isHeading():
-			if level > 0 && l.level > level {
-				// It starts another part of the same list.
-			} else if headingKind(l.text) == kind {
+			here := headingKind(l.text)
+			switch {
+			case kind == noHeading:
+			case here == kind && (l.level <= level || level == 0 || strings.Contains(strings.ToLower(l.text), "requirements")):
 				level = l.level
-			} else {
+			case l.level <= level:
 				level = 0
 			}
-			last, ended = 0, false
+			last, ended, outside = 0, false, level == 0 && here == criteria
 		case level == 0:
+			r.Ignored = r.Ignored || outside && l.item != 0
 		case l.item != 0 && !ended && replaceLine.MatchString(l.text): // It says something about the whole issue.
 		case l.item == 0 || ended:
-			more = more || l.text != "---"
+			r.More = r.More || l.text != "---"
 			ended = last != 0
 		case l.item != last:
-			clauses = append(clauses, l.text)
-			last, more = l.item, more || l.note
+			r.Clauses = append(r.Clauses, l.text)
+			last, r.More = l.item, r.More || l.note
 		default:
 			// A list inside a list item says something about it, so it stays with it.
 			mark := " "
 			if l.first {
 				mark = " - "
 			}
-			clauses[len(clauses)-1] += mark + l.text
-			more = more || l.note
-			if n := len(clauses); !slices.Contains(long, n) {
-				long = append(long, n)
+			n := len(r.Clauses)
+			r.Clauses[n-1] += mark + l.text
+			r.More = r.More || l.note
+			if !slices.Contains(r.Long, n) {
+				r.Long = append(r.Long, n)
 			}
 		}
 	}
-	return clauses, long, more
+	return r
 }

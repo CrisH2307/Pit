@@ -84,7 +84,8 @@
   "name": "typo",
   "markdown": "## Requirments\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
   "html": "<h2>Requirments</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
-  "why": "one heading is only almost `Requirements`"
+  "why": "a heading looks like `Requirements`, but has a typing error",
+  "fix": "do"
  },
  {
   "name": "Acceptance Criteria",
@@ -131,79 +132,92 @@
   "name": "##Requirements no space",
   "markdown": "##Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
   "html": "<p>##Requirements</p>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
-  "why": "a space is missing between `#` and the heading `Requirements`"
+  "why": "a space is missing between `#` and the heading `Requirements`",
+  "fix": "do"
  },
  {
   "name": "plain word",
   "markdown": "Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
   "html": "<p>Requirements</p>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
-  "why": "the line `Requirements` is not a heading"
+  "why": "the line `Requirements` is not a heading",
+  "fix": "do"
  },
  {
   "name": "plain word, blank line",
   "markdown": "Requirements:\n\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
   "html": "<p>Requirements:</p>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
-  "why": "the line `Requirements` is not a heading"
+  "why": "the line `Requirements` is not a heading",
+  "fix": "do"
  },
  {
   "name": "bold line",
   "markdown": "**Requirements**\n\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
   "html": "<p><strong>Requirements</strong></p>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
-  "why": "the line `Requirements` is not a heading"
+  "why": "the line `Requirements` is not a heading",
+  "fix": "do"
  },
  {
   "name": "4 spaces before heading",
   "markdown": "    ## Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
   "html": "<pre><code>## Requirements\n</code></pre>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
-  "why": "the heading `Requirements` is inside a code block"
+  "why": "the heading `Requirements` is inside a code block",
+  "fix": "do"
  },
  {
   "name": "whole text in code block",
   "markdown": "```\n## Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n```\n",
   "html": "<pre><code>## Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n</code></pre>\n",
-  "why": "the heading `Requirements` is inside a code block"
+  "why": "the heading `Requirements` is inside a code block",
+  "fix": "do"
  },
  {
   "name": "in a quote",
   "markdown": "> ## Requirements\n> - Invoices stay readable for 7 years.\n> - A sent invoice cannot be changed.\n",
   "html": "<blockquote>\n<h2>Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n</blockquote>\n",
-  "why": "the heading `Requirements` is inside a quote"
+  "why": "the heading `Requirements` is inside a quote",
+  "fix": "do"
  },
  {
   "name": "plain paragraphs",
   "markdown": "## Requirements\nInvoices stay readable for 7 years.\n\nA sent invoice cannot be changed.\n",
   "html": "<h2>Requirements</h2>\n<p>Invoices stay readable for 7 years.</p>\n<p>A sent invoice cannot be changed.</p>\n",
-  "why": "there is no list below the heading `Requirements`"
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
  },
  {
   "name": "plain lines",
   "markdown": "## Requirements\nInvoices stay readable for 7 years.\nA sent invoice cannot be changed.\n",
   "html": "<h2>Requirements</h2>\n<p>Invoices stay readable for 7 years.<br />\nA sent invoice cannot be changed.</p>\n",
-  "why": "there is no list below the heading `Requirements`"
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
  },
  {
   "name": "-no space",
   "markdown": "## Requirements\n-Invoices stay readable for 7 years.\n-A sent invoice cannot be changed.\n",
   "html": "<h2>Requirements</h2>\n<p>-Invoices stay readable for 7 years.<br />\n-A sent invoice cannot be changed.</p>\n",
-  "why": "there is no list below the heading `Requirements`"
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
  },
  {
   "name": "unicode bullet",
   "markdown": "## Requirements\n• Invoices stay readable for 7 years.\n• A sent invoice cannot be changed.\n",
   "html": "<h2>Requirements</h2>\n<p>• Invoices stay readable for 7 years.<br />\n• A sent invoice cannot be changed.</p>\n",
-  "why": "there is no list below the heading `Requirements`"
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
  },
  {
   "name": "1) no space",
   "markdown": "## Requirements\n1)Invoices stay readable for 7 years.\n2)A sent invoice cannot be changed.\n",
   "html": "<h2>Requirements</h2>\n<p>1)Invoices stay readable for 7 years.<br />\n2)A sent invoice cannot be changed.</p>\n",
-  "why": "there is no list below the heading `Requirements`"
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
  },
  {
   "name": "table",
   "markdown": "## Requirements\n| Rule |\n|---|\n| Invoices stay readable for 7 years. |\n| A sent invoice cannot be changed. |\n",
   "html": "<h2>Requirements</h2>\n<table>\n<thead>\n<tr>\n<th>Rule</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Invoices stay readable for 7 years.</td>\n</tr>\n<tr>\n<td>A sent invoice cannot be changed.</td>\n</tr>\n</tbody>\n</table>\n",
-  "why": "there is no list below the heading `Requirements`"
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "example"
  },
  {
   "name": "blank lines between items",
@@ -259,7 +273,8 @@
   "name": "rule per sub heading",
   "markdown": "## Requirements\n### Invoices stay readable for 7 years.\n### A sent invoice cannot be changed.\n",
   "html": "<h2>Requirements</h2>\n<h3>Invoices stay readable for 7 years.</h3>\n<h3>A sent invoice cannot be changed.</h3>\n",
-  "why": "there is no list below the heading `Requirements`"
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "example"
  },
  {
   "name": "special chars * _",

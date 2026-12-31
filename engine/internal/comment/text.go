@@ -91,8 +91,11 @@ func Text(v View) string {
 const byHand = "You can write the clauses yourself. Put a list like this into the text of the issue:\n\n" +
 	"```\n## Requirements\n\n- Write one rule on each line.\n- Start each line with a minus sign and a space.\n```"
 
-// help says how to get a draft without an AI. If Pit sees a mistake, it shows the corrected text.
+// help says how to get a draft without an AI. If Pit sees a mistake, it says how to repair it.
 func help(v View) string {
+	if len(domain.OwnClauses(v.HTML)) > 0 {
+		return "Edit the list in the issue, and Pit reads it again."
+	}
 	h := domain.FindHint(v.HTML)
 	if h == nil {
 		return byHand
@@ -102,27 +105,23 @@ func help(v View) string {
 		text = "Pit cannot read the clauses in the text itself, because " + h.Why + ".\n\n"
 	}
 	if h.Line != "" {
-		text += "It is this line:\n\n" + fenced(h.Line+"\n") + "\n\n"
+		text += "This is the line with the mistake:\n\n" + fenced(h.Line+"\n") + "\n\n"
 	}
-	if len(h.Fixed) == 0 {
+	switch {
+	case h.Do != "":
+		return text + h.Do
+	case len(h.Rules) == 0:
 		return text + byHand
 	}
 	list := "## Requirements\n\n"
-	for _, l := range h.Fixed {
-		switch {
-		case l.Depth == 0:
-			list += escape(l.Text) + "\n\n"
-		case l.First:
-			list += strings.Repeat("  ", l.Depth-1) + "- " + escape(l.Text) + "\n"
-		default:
-			list += strings.Repeat("  ", l.Depth) + escape(l.Text) + "\n"
-		}
+	for _, one := range h.Intro {
+		list += escape(one) + "\n\n"
 	}
-	text += "If these are your rules, replace that part of the issue with this text. Check it first, because Pit guessed where each rule starts.\n\n" + fenced(list)
-	if h.Lost {
-		text += "\n\nThe addresses of links and pictures are missing in it."
+	for _, one := range h.Rules {
+		list += "- " + escape(one) + "\n"
 	}
-	return text
+	return text + "If these are your rules, replace that part of the issue with this text. " +
+		"Check it first, because Pit guessed where each rule starts.\n\n" + fenced(list)
 }
 
 // current reports if Pit has read the current text of the issue, or if that text does not matter any more.
@@ -165,29 +164,36 @@ func issue(v View) (text, next string) {
 			"If this exists already, an approver writes `/pit approve %s baseline`.", v.Number, r.Code)
 	}
 	note := ""
-	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {
-		note = "\n\nThere is other text below the heading `Requirements` or in a footnote. Only the list counts, so check if a clause needs that text."
-	}
-	if long := domain.LongClauses(v.HTML); len(long) > 0 && !r.ByAI {
-		var names []string
-		for _, n := range long {
-			names = append(names, fmt.Sprintf("`#%d.%d`", v.Number, n))
-		}
-		has, it := " has", "it contains"
-		if len(long) > 1 {
-			has, it = " have", "they contain"
-		}
-		note += "\n\n**Check this first:** " + strings.Join(names, ", ") + has + " more than one line in the issue. " +
-			"If " + it + " several rules, start each one on its own line with a minus sign and a space, without other spaces before it."
+	if own := domain.ReadList(v.HTML); !r.ByAI && slices.Equal(own.Clauses, r.Clauses) {
+		note = listNotes(v.Number, own)
 	}
 	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s", v.Number, block(v.Number, r), note, confidence(r)), fmt.Sprintf("\n\n"+
 		"Next: an approver writes `/pit approve %s` in a new comment, or `/pit approve %s baseline` if this already exists.", r.Code, r.Code)
 }
 
+// listNotes says what an approver must check in a list that a person wrote.
+func listNotes(number int, own domain.List) (text string) {
+	if own.More {
+		text += "\n\nThere is other text below the heading of the list or in a footnote. Only the list counts, so check if a clause needs that text."
+	}
+	if own.Ignored {
+		text += "\n\nThe list below `Acceptance Criteria` does not count, because there is a heading `Requirements` too."
+	}
+	if len(own.Long) > 0 {
+		var names []string
+		for _, n := range own.Long {
+			names = append(names, fmt.Sprintf("`#%d.%d`", number, n))
+		}
+		text += "\n\n**Check this first.** More than one line in the issue became one clause: " + strings.Join(names, ", ") +
+			". If these lines are several rules, start each one with a minus sign and a space, and with no spaces before the minus sign."
+	}
+	return text
+}
+
 // proposal shows the rules that the AI found for /pit baseline, until the issue has a list of its own.
 func proposal(v View) string {
 	p, r := v.Proposal, v.Requirement
-	if own, _ := domain.OwnClauses(v.HTML); p == nil || v.State != domain.Open || len(own) > 0 || r != nil && (r.Approved || r.Active) {
+	if p == nil || v.State != domain.Open || len(domain.OwnClauses(v.HTML)) > 0 || r != nil && (r.Approved || r.Active) {
 		return ""
 	}
 	switch {
@@ -213,7 +219,7 @@ func proposal(v View) string {
 
 var (
 	startMark = regexp.MustCompile(`^([>#+-]|\d+[.)] )`) // It would start a quote, a heading or a list.
-	special   = regexp.MustCompile(`[\\<*~]|\b_+|_+\b`)
+	special   = regexp.MustCompile(`[\\<*~&[]|\b_+|_+\b`)
 )
 
 // escape prepares a text for a copy into an issue, so that GitHub shows it there word for word. It is one line,

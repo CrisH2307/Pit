@@ -82,7 +82,7 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			}
 			r.Replaces = append(r.Replaces, *c)
 		}
-		own, _ := domain.OwnClauses(snap.HTML)
+		own := domain.OwnClauses(snap.HTML)
 		if r.Reason != "" {
 			// Without the old clause, nobody can see what an approval would replace.
 		} else if domain.ReadHTML(snap.HTML) != nil {

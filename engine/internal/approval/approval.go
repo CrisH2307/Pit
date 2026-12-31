@@ -124,7 +124,7 @@ func baseline(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if own, _ := domain.OwnClauses(c.Now.HTML); len(own) > 0 || r != nil && (r.Approved || r.Active) {
+	if len(domain.OwnClauses(c.Now.HTML)) > 0 || r != nil && (r.Approved || r.Active) {
 		return "This issue has its own requirements already. Open a new issue and write `/pit baseline` there.", nil
 	}
 	return "Pit looks for rules in the README and in closed issues. They appear in this comment in a few minutes.",
