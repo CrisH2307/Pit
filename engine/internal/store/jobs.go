@@ -17,6 +17,7 @@ const (
 	Refresh Kind = "refresh" // read the item from GitHub
 	Comment Kind = "comment" // bring Pit's comment up to date
 	Check   Kind = "check"   // look at the comment again some time after a write
+	Box     Kind = "box"     // bring Pit's line in the checks box of a pull request up to date
 
 	RunCommands Kind = "command" // run the waiting commands of the item
 	Draft       Kind = "draft"   // read the clauses out of an issue
