@@ -38,7 +38,7 @@ form:not(:has(#ai:checked)) .ai { display: none; }
 <label class="tick"><input type="checkbox" name="organization" {{if .Organization}}checked{{end}}>
 <span>It belongs to an organization, and not to my own account.</span></label>
 <label>Who may approve requirements?
-<small>Your own GitHub name, and the names of others with a space between them.</small>
+<small>Your own GitHub name, for example <code>octocat</code>, and not your real name or your email. Put a space between several names.</small>
 <input name="approvers" value="{{.Approvers}}" required spellcheck="false" autocapitalize="off"></label>
 <label class="tick"><input type="checkbox" name="readme" {{if .Readme}}checked{{end}}>
 <span>The repository is private, and Pit may read its files.
@@ -85,6 +85,8 @@ form:not(:has(#ai:checked)) .ai { display: none; }
 {{with .Confirm}}
 <p>GitHub now asks you to create a <strong>private App</strong> for <strong>{{.Form.Repo}}</strong>. You can change its name there.</p>
 <p>The App may read and write <strong>issues</strong>, <strong>pull requests</strong> and <strong>checks</strong>{{if .Form.Readme}}, and read <strong>files</strong>{{end}}. It cannot change code.</p>
+<p>These GitHub accounts may approve requirements. Open each one to check that it is the right person:</p>
+<ul>{{range .Approvers}}<li><a href="https://github.com/{{.}}" target="_blank" rel="noreferrer">{{.}}</a></li>{{end}}</ul>
 <form method="post" action="{{.Target}}">
 <input type="hidden" name="manifest" value="{{.Manifest}}">
 <button>Create the App on GitHub</button>
