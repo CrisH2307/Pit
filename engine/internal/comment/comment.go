@@ -62,6 +62,12 @@ func Write(gh GitHub, db *store.Store, rules *policy.Queue) jobs.Handler {
 				}
 				return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 			}
+			if view.IsPR && view.State == domain.Open {
+				// A line that GitHub always refuses must not get new tries from the look that each write asks for.
+				if err := store.RequestUnlessFailed(ctx, tx, j.WorkItemID, store.Box); err != nil {
+					return err
+				}
+			}
 			if wrote { // Count the wait from the end of the job.
 				return store.RequestLater(ctx, tx, j.WorkItemID, store.Check, checkAfter)
 			}
