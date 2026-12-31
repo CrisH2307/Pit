@@ -12,7 +12,7 @@ mkdir -m 700 ~/.pit
 
 - **GitHub App name**: any free name, for example `pit-<your name>`. **Homepage URL**: any address.
 - **Webhook**: remove the tick at **Active**. Pit asks GitHub every minute instead.
-- **Repository permissions**: **Issues** and **Pull requests**, both **Read and write**. Nothing else.
+- **Repository permissions**: **Checks**, **Issues** and **Pull requests**, all **Read and write**. Nothing else.
 - **Where can this GitHub App be installed?**: **Only on this account**.
 
 Create it and note the **App ID**. Then click **Generate a private key** at the end of the same page. Your browser downloads a `.pem` file. In WSL, your downloads are in `/mnt/c/Users/<name>/Downloads`. Move the file:

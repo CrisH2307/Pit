@@ -125,7 +125,7 @@ func TestTheWholeWay(t *testing.T) {
 		manifest["public"] != false || manifest["name"] != "pit-octo" {
 		t.Fatalf("target %s, manifest %v", target, manifest)
 	}
-	if got, _ := json.Marshal(manifest["default_permissions"]); string(got) != `{"issues":"write","pull_requests":"write"}` {
+	if got, _ := json.Marshal(manifest["default_permissions"]); string(got) != `{"checks":"write","issues":"write","pull_requests":"write"}` {
 		t.Fatalf("permissions %s", got)
 	}
 	if hook := manifest["hook_attributes"].(map[string]any); hook["active"] != false || hook["url"] == "" {

@@ -351,7 +351,7 @@ Not checked: email notice
 Next: a maintainer decides whether invoices survive deletion
 ```
 
-Also publish a check run on the head SHA.
+Also publish a check run on the head SHA of an open PR. It names the linked requirements and the number of open warnings. It is always `neutral`, so it informs and never blocks a merge. Without the permission `checks: write`, Pit works without it.
 
 **The queue.** With `queue` in the policy file, the comment on a PR shows everything at once that keeps it out of the queue. If nothing does, it shows `/pit queue <code>`. If an approver must accept something first, it shows the list and `/pit ack <code> <reason>`, which also queues the PR. This list has: no requirement, a comparison that failed, an AI answer that was not completely usable, a protected file, more files than GitHub lists, and tests of the same commit that failed before or passed only at a second try. A file is protected if it is in `.github/` or if the policy file names it. Its old name counts too after a move.
 

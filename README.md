@@ -23,7 +23,7 @@ cd Pit
 
 This builds Pit, which takes about 5 minutes the first time, and shows an address. Open it in your browser. The page asks for your repository, for the people who may approve, and for your AI, if you want to use one. The section [Policy file](#policy-file) explains the values of the AI. Without an AI, Pit accepts clauses that you write yourself, but it finds no clashes.
 
-Then one click brings you to GitHub, which asks you to create an App. Pit writes its comments as this App. It gets the permission to read and write issues and pull requests, and cannot change code. Pit stores its private key in `~/.pit` and the other settings in `.env`. Never put them into a repository.
+Then one click brings you to GitHub, which asks you to create an App. Pit writes its comments as this App. It gets the permission to read and write issues, pull requests and checks, and cannot change code. Pit stores its private key in `~/.pit` and the other settings in `.env`. Never put them into a repository.
 
 The merge queue needs more, see [its guide](docs/merge-queue.md).
 
@@ -94,6 +94,12 @@ Pit does not compare pull requests with the clauses yet.
 If you set up an AI, Pit sends the title and the text of each such issue to that provider, as people see them on GitHub. An issue with your own list is not sent for a draft, but its clauses are sent for the comparison, together with the clauses of other issues. Pit sends no code, no comments and no names of authors. If the repository is private, Pit sends nothing until you set `private_repositories` to `true` in the policy file. Do this only if the provider does not keep your text and does not train on it. Free providers often do.
 
 When an approver writes `/pit baseline`, Pit also sends the README and the newest closed issues that approvers opened, at most 50. Pit sends no pull requests, no issues of other people, no issues that were closed as not planned or as a duplicate, and no issues whose clauses are active already. It cuts the README after 10,000 characters, each issue after 1,500, and everything together after 20,000. The comment names what Pit read. In a private repository, Pit can read the README only if you give the App the permission **Contents: Read-only**. Without it, Pit uses the issues alone.
+
+### The line in the checks box
+
+Pit also shows one line in the box with the CI/CD checks of an open pull request, for example `Requirement #1: active, 1 open warning`. The page behind it has the details. The line is always grey, because the AI can miss a clash, so a green tick would promise too much. GitHub counts grey as passed, so the line stops no merge. Do not make it a required check: if Pit is not running, GitHub would wait for the line and block the merge.
+
+If you created your App before this line existed, Pit works as before and only leaves the line out. To add it, open [github.com/settings/apps](https://github.com/settings/apps), click **Edit** next to your App, and open **Permissions & events**. If the App belongs to an organization, open **Settings**, **Developer settings**, **GitHub Apps** of the organization instead. Under **Repository permissions**, set **Checks** to **Read and write**, and save. GitHub then asks the owner of the repository to accept the new permission, by email and on the page of the installed App. After that, run `docker compose restart pit`.
 
 ### Policy file
 

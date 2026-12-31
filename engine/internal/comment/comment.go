@@ -73,6 +73,9 @@ func Write(gh GitHub, db *store.Store, rules *policy.Queue) jobs.Handler {
 				}
 				return store.Request(ctx, tx, j.WorkItemID, store.Comment)
 			}
+			if err := store.RequestBoxes(ctx, tx, j.WorkItemID, view.HeadSHA); err != nil {
+				return err
+			}
 			if wrote { // Count the wait from the end of the job.
 				return store.RequestLater(ctx, tx, j.WorkItemID, store.Check, checkAfter)
 			}

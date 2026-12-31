@@ -84,7 +84,7 @@ form:not(:has(#ai:checked)) .ai { display: none; }
 
 {{with .Confirm}}
 <p>GitHub now asks you to create a <strong>private App</strong> for <strong>{{.Form.Repo}}</strong>. You can change its name there.</p>
-<p>The App may read and write <strong>issues</strong> and <strong>pull requests</strong>{{if .Form.Readme}}, and read <strong>files</strong>{{end}}. It cannot change code.</p>
+<p>The App may read and write <strong>issues</strong>, <strong>pull requests</strong> and <strong>checks</strong>{{if .Form.Readme}}, and read <strong>files</strong>{{end}}. It cannot change code.</p>
 <form method="post" action="{{.Target}}">
 <input type="hidden" name="manifest" value="{{.Manifest}}">
 <button>Create the App on GitHub</button>
