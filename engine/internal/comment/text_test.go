@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/CrisH2307/Pit/engine/internal/domain"
+	"github.com/CrisH2307/Pit/engine/internal/github/githubtest"
 	"github.com/CrisH2307/Pit/engine/internal/store"
 )
 
@@ -67,6 +68,53 @@ func TestOtherTextBelowTheHeading(t *testing.T) {
 	}
 	v.Requirement.ByAI = true
 	if got := Text(v); strings.Contains(got, "There is other text") {
+		t.Fatal(got)
+	}
+}
+
+func TestMistakeInTheForm(t *testing.T) {
+	for name, tc := range map[string]struct{ body, line, list string }{
+		"heading": {"##Requirements\n\n- keep a*b\n- @all two", "##Requirements", "## Requirements\n\n- keep a\\*b\n- @all two"},
+		"list":    {"## Requirements\n\nNever do this:\n1)one\n2)two", "", "## Requirements\n\nNever do this:\n\n- one\n- two"},
+	} {
+		v := view(nil)
+		v.HTML = githubtest.HTML(tc.body)
+		h := domain.FindHint(v.HTML)
+		if h == nil {
+			t.Fatalf("%s: no hint", name)
+		}
+		v.Requirement = &store.Requirement{Reason: h.Why, TextHash: domain.TextHash(v.Title, v.HTML)}
+		got := Text(v)
+		if !strings.Contains(got, "**Pit: Not analysed**, because "+h.Why+".") || strings.Count(got, h.Why) != 1 ||
+			!strings.Contains(got, "```\n"+tc.list+"\n```") || strings.Contains(got, "It is this line:\n\n```\n"+tc.line+"\n```") != (tc.line != "") {
+			t.Errorf("%s: got\n%s", name, got)
+		}
+		// The person copies the list, and Pit reads it. The small HTML of the test knows no signs before a character.
+		if own, _ := domain.OwnClauses(githubtest.HTML(strings.ReplaceAll(tc.list, "\\", ""))); len(own) != 2 {
+			t.Errorf("%s: the copied list gives %q", name, own)
+		}
+		// Pit saved another reason, for example with an older version or because the AI is busy.
+		v.Requirement.Reason, v.Requirement.Again = "the AI is busy", true
+		if got := Text(v); !strings.Contains(got, "because the AI is busy.") || !strings.Contains(got, "because "+h.Why+".") {
+			t.Errorf("%s: got\n%s", name, got)
+		}
+	}
+	v := view(&store.Requirement{Reason: "no AI is set up"})
+	if got := Text(v); !strings.Contains(got, "```\n## Requirements\n\n- ") {
+		t.Errorf("no example in\n%s", got)
+	}
+}
+
+func TestClauseWithMoreLines(t *testing.T) {
+	v := view(&store.Requirement{Clauses: []string{"One.", "Two. -Three."}})
+	v.HTML = "<h2>Requirements</h2><ul><li>One.</li><li>Two.<br>-Three.</li></ul>"
+	v.Requirement.TextHash = domain.TextHash(v.Title, v.HTML)
+	got := Text(v)
+	if warning := strings.Index(got, "`#12.2` has more than one line"); warning < 0 || warning > strings.Index(got, "/pit approve") {
+		t.Fatal(got)
+	}
+	v.Requirement.ByAI = true
+	if got := Text(v); strings.Contains(got, "more than one line") {
 		t.Fatal(got)
 	}
 }

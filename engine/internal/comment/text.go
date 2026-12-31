@@ -88,7 +88,42 @@ func Text(v View) string {
 	return b.String()
 }
 
-const byHand = "You can also write the clauses yourself, as a list below a heading `Requirements`."
+const byHand = "You can write the clauses yourself. Put a list like this into the text of the issue:\n\n" +
+	"```\n## Requirements\n\n- Write one rule on each line.\n- Start each line with a minus sign and a space.\n```"
+
+// help says how to get a draft without an AI. If Pit sees a mistake, it shows the corrected text.
+func help(v View) string {
+	h := domain.FindHint(v.HTML)
+	if h == nil {
+		return byHand
+	}
+	text := ""
+	if v.Requirement.Reason != h.Why {
+		text = "Pit cannot read the clauses in the text itself, because " + h.Why + ".\n\n"
+	}
+	if h.Line != "" {
+		text += "It is this line:\n\n" + fenced(h.Line+"\n") + "\n\n"
+	}
+	if len(h.Fixed) == 0 {
+		return text + byHand
+	}
+	list := "## Requirements\n\n"
+	for _, l := range h.Fixed {
+		switch {
+		case l.Depth == 0:
+			list += escape(l.Text) + "\n\n"
+		case l.First:
+			list += strings.Repeat("  ", l.Depth-1) + "- " + escape(l.Text) + "\n"
+		default:
+			list += strings.Repeat("  ", l.Depth) + escape(l.Text) + "\n"
+		}
+	}
+	text += "If these are your rules, replace that part of the issue with this text. Check it first, because Pit guessed where each rule starts.\n\n" + fenced(list)
+	if h.Lost {
+		text += "\n\nThe addresses of links and pictures are missing in it."
+	}
+	return text
+}
 
 // current reports if Pit has read the current text of the issue, or if that text does not matter any more.
 func current(v View) bool {
@@ -119,9 +154,9 @@ func issue(v View) (text, next string) {
 		if v.State != domain.Open {
 			when = "when the issue is open again"
 		}
-		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again %s.\n\n%s", r.Reason, when, byHand), ""
+		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again %s.\n\n%s", r.Reason, when, help(v)), ""
 	case r.Reason != "":
-		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit, or when it is opened again.\n\n%s", r.Reason, byHand), ""
+		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit, or when it is opened again.\n\n%s", r.Reason, help(v)), ""
 	}
 	if r.Approved {
 		return fmt.Sprintf("**Pit: APPROVED** requirement #%d\n\n%s", v.Number, block(v.Number, r)), fmt.Sprintf("\n\n"+
@@ -132,6 +167,18 @@ func issue(v View) (text, next string) {
 	note := ""
 	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {
 		note = "\n\nThere is other text below the heading `Requirements` or in a footnote. Only the list counts, so check if a clause needs that text."
+	}
+	if long := domain.LongClauses(v.HTML); len(long) > 0 && !r.ByAI {
+		var names []string
+		for _, n := range long {
+			names = append(names, fmt.Sprintf("`#%d.%d`", v.Number, n))
+		}
+		has, it := " has", "it contains"
+		if len(long) > 1 {
+			has, it = " have", "they contain"
+		}
+		note += "\n\n**Check this first:** " + strings.Join(names, ", ") + has + " more than one line in the issue. " +
+			"If " + it + " several rules, start each one on its own line with a minus sign and a space, without other spaces before it."
 	}
 	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s", v.Number, block(v.Number, r), note, confidence(r)), fmt.Sprintf("\n\n"+
 		"Next: an approver writes `/pit approve %s` in a new comment, or `/pit approve %s baseline` if this already exists.", r.Code, r.Code)
