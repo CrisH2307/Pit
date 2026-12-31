@@ -93,6 +93,9 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			r.Reason = fmt.Sprintf("the text is longer than %d characters. Split the issue", domain.MaxTextLength)
 		} else if model == nil {
 			r.Reason = "no AI is set up"
+			if h := domain.FindHint(snap.HTML); h != nil {
+				r.Reason = h.Why
+			}
 		} else {
 			r.ByAI = true
 			var found Output

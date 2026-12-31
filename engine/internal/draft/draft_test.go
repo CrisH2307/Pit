@@ -218,6 +218,10 @@ func TestAC11_NoDraftHasAReason(t *testing.T) {
 		if r := p.work(); r == nil || r.Reason != "no AI is set up" || r.ByAI {
 			t.Fatalf("got %+v", r)
 		}
+		p.edit(domain.Item{Title: "Title", Body: "##Requirements\n- one"})
+		if r := p.work(); r == nil || !strings.Contains(r.Reason, "a space is missing") || len(r.Clauses) != 0 {
+			t.Fatalf("got %+v", r)
+		}
 	})
 }
 
