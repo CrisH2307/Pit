@@ -1,0 +1,303 @@
+[
+ {
+  "name": "correct",
+  "markdown": "## Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "no blank line, * bullets",
+  "markdown": "## Requirements\n* Invoices stay readable for 7 years.\n* A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "numbered list",
+  "markdown": "## Requirements\n1. Invoices stay readable for 7 years.\n2. A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<ol>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ol>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "checkboxes",
+  "markdown": "## Requirements\n- [ ] Invoices stay readable for 7 years.\n- [ ] A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> Invoices stay readable for 7 years.</li>\n<li><input type=\"checkbox\" disabled=\"\" /> A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "bold heading in ##",
+  "markdown": "## **Requirements**\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2><strong>Requirements</strong></h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "lower case, colon",
+  "markdown": "## requirements:\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>requirements:</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "underlined heading",
+  "markdown": "Requirements\n---\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "two names",
+  "markdown": "## Requirements, Acceptance Criteria\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements, Acceptance Criteria</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "singular",
+  "markdown": "## Requirement\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirement</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "typo",
+  "markdown": "## Requirments\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirments</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "why": "a heading looks like `Requirements`, but has a typing error",
+  "fix": "do"
+ },
+ {
+  "name": "Acceptance Criteria",
+  "markdown": "## Acceptance Criteria\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>Acceptance Criteria</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "numbered heading",
+  "markdown": "## 1. Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>1. Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "emoji heading",
+  "markdown": "## ✅ Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>✅ Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "code in heading",
+  "markdown": "## `Requirements`\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2><code>Requirements</code></h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "translated",
+  "markdown": "## Exigences\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>Exigences</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n"
+ },
+ {
+  "name": "##Requirements no space",
+  "markdown": "##Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<p>##Requirements</p>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "why": "a space is missing between `#` and the heading `Requirements`",
+  "fix": "do"
+ },
+ {
+  "name": "plain word",
+  "markdown": "Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<p>Requirements</p>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "why": "the line `Requirements` is not a heading",
+  "fix": "do"
+ },
+ {
+  "name": "plain word, blank line",
+  "markdown": "Requirements:\n\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<p>Requirements:</p>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "why": "the line `Requirements` is not a heading",
+  "fix": "do"
+ },
+ {
+  "name": "bold line",
+  "markdown": "**Requirements**\n\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<p><strong>Requirements</strong></p>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "why": "the line `Requirements` is not a heading",
+  "fix": "do"
+ },
+ {
+  "name": "4 spaces before heading",
+  "markdown": "    ## Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<pre><code>## Requirements\n</code></pre>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "why": "the heading `Requirements` is inside a code block",
+  "fix": "do"
+ },
+ {
+  "name": "whole text in code block",
+  "markdown": "```\n## Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n```\n",
+  "html": "<pre><code>## Requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n</code></pre>\n",
+  "why": "the heading `Requirements` is inside a code block",
+  "fix": "do"
+ },
+ {
+  "name": "in a quote",
+  "markdown": "> ## Requirements\n> - Invoices stay readable for 7 years.\n> - A sent invoice cannot be changed.\n",
+  "html": "<blockquote>\n<h2>Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n</blockquote>\n",
+  "why": "the heading `Requirements` is inside a quote",
+  "fix": "do"
+ },
+ {
+  "name": "plain paragraphs",
+  "markdown": "## Requirements\nInvoices stay readable for 7 years.\n\nA sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<p>Invoices stay readable for 7 years.</p>\n<p>A sent invoice cannot be changed.</p>\n",
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
+ },
+ {
+  "name": "plain lines",
+  "markdown": "## Requirements\nInvoices stay readable for 7 years.\nA sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<p>Invoices stay readable for 7 years.<br />\nA sent invoice cannot be changed.</p>\n",
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
+ },
+ {
+  "name": "-no space",
+  "markdown": "## Requirements\n-Invoices stay readable for 7 years.\n-A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<p>-Invoices stay readable for 7 years.<br />\n-A sent invoice cannot be changed.</p>\n",
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
+ },
+ {
+  "name": "unicode bullet",
+  "markdown": "## Requirements\n• Invoices stay readable for 7 years.\n• A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<p>• Invoices stay readable for 7 years.<br />\n• A sent invoice cannot be changed.</p>\n",
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
+ },
+ {
+  "name": "1) no space",
+  "markdown": "## Requirements\n1)Invoices stay readable for 7 years.\n2)A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<p>1)Invoices stay readable for 7 years.<br />\n2)A sent invoice cannot be changed.</p>\n",
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "copy"
+ },
+ {
+  "name": "table",
+  "markdown": "## Requirements\n| Rule |\n|---|\n| Invoices stay readable for 7 years. |\n| A sent invoice cannot be changed. |\n",
+  "html": "<h2>Requirements</h2>\n<table>\n<thead>\n<tr>\n<th>Rule</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Invoices stay readable for 7 years.</td>\n</tr>\n<tr>\n<td>A sent invoice cannot be changed.</td>\n</tr>\n</tbody>\n</table>\n",
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "example"
+ },
+ {
+  "name": "blank lines between items",
+  "markdown": "## Requirements\n- Invoices stay readable for 7 years.\n\n- A sent invoice cannot be changed.\n\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li>\n<p>Invoices stay readable for 7 years.</p>\n</li>\n<li>\n<p>A sent invoice cannot be changed.</p>\n</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years.",
+   "A sent invoice cannot be changed."
+  ]
+ },
+ {
+  "name": "text between items",
+  "markdown": "## Requirements\n- Invoices stay readable for 7 years.\n\nAlso important:\n\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n</ul>\n<p>Also important:</p>\n<ul>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years."
+  ]
+ },
+ {
+  "name": "second item without space",
+  "markdown": "## Requirements\n- Invoices stay readable for 7 years.\n-A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.<br />\n-A sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years. -A sent invoice cannot be changed."
+  ],
+  "long": [
+   1
+  ]
+ },
+ {
+  "name": "second item plain line",
+  "markdown": "## Requirements\n- Invoices stay readable for 7 years.\nA sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.<br />\nA sent invoice cannot be changed.</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years. A sent invoice cannot be changed."
+  ],
+  "long": [
+   1
+  ]
+ },
+ {
+  "name": "wrong indent",
+  "markdown": "## Requirements\n- Invoices stay readable for 7 years.\n  - A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.\n<ul>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n</li>\n</ul>\n",
+  "clauses": [
+   "Invoices stay readable for 7 years. - A sent invoice cannot be changed."
+  ],
+  "long": [
+   1
+  ]
+ },
+ {
+  "name": "rule per sub heading",
+  "markdown": "## Requirements\n### Invoices stay readable for 7 years.\n### A sent invoice cannot be changed.\n",
+  "html": "<h2>Requirements</h2>\n<h3>Invoices stay readable for 7 years.</h3>\n<h3>A sent invoice cannot be changed.</h3>\n",
+  "why": "there is no list below the heading `Requirements`",
+  "fix": "example"
+ },
+ {
+  "name": "special chars * _",
+  "markdown": "## Requirements\n- Price is a*b*c and name is __init__.\n- File <name> must exist.\n",
+  "html": "<h2>Requirements</h2>\n<ul>\n<li>Price is a<em>b</em>c and name is <strong>init</strong>.</li>\n<li>File <!-- raw HTML omitted --> must exist.</li>\n</ul>\n",
+  "clauses": [
+   "Price is abc and name is init.",
+   "File must exist."
+  ]
+ },
+ {
+  "name": "requirements only in title",
+  "markdown": "- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n"
+ },
+ {
+  "name": "other list: Non-functional requirements",
+  "markdown": "## Non-functional requirements\n- Invoices stay readable for 7 years.\n- A sent invoice cannot be changed.\n",
+  "html": "<h2>Non-functional requirements</h2>\n<ul>\n<li>Invoices stay readable for 7 years.</li>\n<li>A sent invoice cannot be changed.</li>\n</ul>\n"
+ },
+ {
+  "name": "other list: Requirements to install",
+  "markdown": "## Requirements to install\n- Python 3.12\n- Docker\n",
+  "html": "<h2>Requirements to install</h2>\n<ul>\n<li>Python 3.12</li>\n<li>Docker</li>\n</ul>\n"
+ }
+]

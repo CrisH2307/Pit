@@ -117,8 +117,8 @@ func (p *page) read(name string) string {
 
 func TestTheWholeWay(t *testing.T) {
 	p := start(t)
-	if code, text := p.ask("GET", "/"+p.secret+"/", nil, nil); code != 200 || !strings.Contains(text, `name="repo"`) {
-		t.Fatalf("status %d:\n%s", code, text)
+	if code, text := p.ask("GET", "/"+p.secret+"/", nil, nil); code != 200 || !strings.Contains(text, `name="repo"`) || !strings.Contains(text, `id="ai" >`) {
+		t.Fatalf("status %d, or the AI has a tick:\n%s", code, text)
 	}
 	target, state, manifest := p.send(filled())
 	if target != "https://github.com/settings/apps/new" || manifest["redirect_url"] != "http://127.0.0.1:8099/created" ||

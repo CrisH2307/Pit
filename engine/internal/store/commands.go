@@ -61,12 +61,21 @@ func (s *Store) WaitingCommands(ctx context.Context, workItemID int64) ([]Comman
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Command])
 }
 
-// AnswerCommand completes a command. An empty answer means that Pit ignores it.
+// Reaction is a small picture that Pit puts on a command. The value is GitHub's name for it.
+type Reaction string
+
+const (
+	ThumbsUp Reaction = "+1"
+	Confused Reaction = "confused"
+)
+
+// AnswerCommand completes a command. An empty answer means that Pit ignores it, and then there is no reaction.
 // It must run inside Finish, in the same transaction as the effect of the command.
-func AnswerCommand(ctx context.Context, tx pgx.Tx, commentID int64, answer string) error {
+func AnswerCommand(ctx context.Context, tx pgx.Tx, commentID int64, answer string, reaction Reaction) error {
 	tag, err := tx.Exec(ctx, `
-		UPDATE commands SET outcome = CASE WHEN $2 = '' THEN 'ignored' ELSE 'answered' END, answer = $2, ran_at = now()
-		WHERE comment_id = $1 AND outcome IS NULL`, commentID, answer)
+		UPDATE commands SET outcome = CASE WHEN $2 = '' THEN 'ignored' ELSE 'answered' END, answer = $2, ran_at = now(),
+			reaction = NULLIF($3, '')
+		WHERE comment_id = $1 AND outcome IS NULL`, commentID, answer, string(reaction))
 	if err == nil && tag.RowsAffected() == 0 {
 		err = errors.New("it already ran")
 	}
@@ -74,6 +83,31 @@ func AnswerCommand(ctx context.Context, tx pgx.Tx, commentID int64, answer strin
 		return fmt.Errorf("answer command %d: %w", commentID, err)
 	}
 	return nil
+}
+
+// WaitingReaction is a reaction that Pit did not put on its command yet.
+type WaitingReaction struct {
+	CommentID int64
+	Reaction  Reaction
+}
+
+// WaitingReactions returns what Pit still has to put on the commands of an item, oldest first. After 10 minutes Pit
+// gives up. Otherwise a long outage of the reactions alone would use up the writes that the comments need.
+func (s *Store) WaitingReactions(ctx context.Context, workItemID int64) ([]WaitingReaction, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT comment_id, reaction FROM commands
+		WHERE work_item_id = $1 AND reaction IS NOT NULL AND ran_at > now() - interval '10 minutes'
+		ORDER BY comment_id`, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[WaitingReaction])
+}
+
+// Reacted notes that a command needs no reaction any more.
+func (s *Store) Reacted(ctx context.Context, commentID int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE commands SET reaction = NULL WHERE comment_id = $1`, commentID)
+	return err
 }
 
 // EarlierCommand reports if a command in the repository of an item is not from after the given time and did not run yet.

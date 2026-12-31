@@ -183,8 +183,8 @@ func Commands(q *policy.Queue) map[string]command.Func {
 	known := map[string]command.Func{"queue": enter(q, false), "ack": enter(q, true), "hold": hold(q), "resume": resume}
 	if q == nil {
 		for name := range known {
-			known[name] = func(context.Context, pgx.Tx, command.Call) (string, error) {
-				return "The queue is off, because the policy file has no `queue`.", nil
+			known[name] = func(context.Context, pgx.Tx, command.Call) (string, bool, error) {
+				return "The queue is off, because the policy file has no `queue`.", false, nil
 			}
 		}
 	}
@@ -193,106 +193,106 @@ func Commands(q *policy.Queue) map[string]command.Func {
 
 // enter puts a pull request into the queue. With accept, the approver also accepts what is missing.
 func enter(q *policy.Queue, accept bool) command.Func {
-	return func(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+	return func(ctx context.Context, tx pgx.Tx, c command.Call) (string, bool, error) {
 		code, reason, _ := strings.Cut(c.Args, " ")
 		switch {
 		case !c.Now.IsPR:
-			return "Only a pull request can be in the queue.", nil
+			return "Only a pull request can be in the queue.", false, nil
 		case c.Now.State != domain.Open:
-			return "Nothing was queued, because this pull request is not open.", nil
+			return "Nothing was queued, because this pull request is not open.", false, nil
 		case code == "repair" && !accept && reason == "":
 			return repair(ctx, tx, c, q)
 		case code == "" || accept == (reason == ""):
-			return "Nothing was queued. " + queueForm, nil
+			return "Nothing was queued. " + queueForm, false, nil
 		case len(reason) > maxReason:
-			return fmt.Sprintf("Nothing was queued, because the reason is longer than %d bytes.", maxReason), nil
+			return fmt.Sprintf("Nothing was queued, because the reason is longer than %d bytes.", maxReason), false, nil
 		}
 		if err := store.LockClauses(ctx, tx); err != nil {
-			return "", err
+			return "", false, err
 		}
 		s, err := Look(ctx, tx, c.WorkItemID, q)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		switch {
 		case s == nil || s.Item.Head != c.Now.Head || s.Item.Body != c.Now.Body && !slices.Equal(domain.Links(s.Item.HTML), domain.Links(c.Now.HTML)):
-			return "Nothing was queued, because the pull request changed a moment ago. Look at it again when this comment shows the new commit.", nil
+			return "Nothing was queued, because the pull request changed a moment ago. Look at it again when this comment shows the new commit.", false, nil
 		case s.entry != 0:
-			return "This pull request is in the queue already.", nil
+			return "This pull request is in the queue already.", true, nil
 		case len(s.Missing) > 0:
-			return "Nothing was queued, because something is missing. See the list in this comment.", nil
+			return "Nothing was queued, because something is missing. See the list in this comment.", false, nil
 		case len(s.Waiting) > 0:
-			return "Nothing was queued, because Pit is not ready. See the list in this comment.", nil
+			return "Nothing was queued, because Pit is not ready. See the list in this comment.", false, nil
 		case !strings.EqualFold(code, s.Code):
-			return "Nothing was queued, because this is not the newest code. Something changed, so read this comment again.", nil
+			return "Nothing was queued, because this is not the newest code. Something changed, so read this comment again.", false, nil
 		case len(s.Accept) > 0 && !accept:
-			return "Nothing was queued, because an approver must accept the list in this comment. Use the command with `ack`.", nil
+			return "Nothing was queued, because an approver must accept the list in this comment. Use the command with `ack`.", false, nil
 		}
 		if err := store.Enqueue(ctx, tx, c.WorkItemID, s.Code, c.Actor, reason, c.Created); err != nil {
-			return "", err
+			return "", false, err
 		}
-		return fmt.Sprintf("Queued the commit `%.7s`.", s.Item.HeadSHA), nil
+		return fmt.Sprintf("Queued the commit `%.7s`.", s.Item.HeadSHA), true, nil
 	}
 }
 
 func hold(q *policy.Queue) command.Func {
-	return func(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+	return func(ctx context.Context, tx pgx.Tx, c command.Call) (string, bool, error) {
 		switch {
 		case c.Args == "":
-			return "Nothing was done. " + holdForm, nil
+			return "Nothing was done. " + holdForm, false, nil
 		case len(c.Args) > maxReason:
-			return fmt.Sprintf("Nothing was done, because the reason is longer than %d bytes.", maxReason), nil
+			return fmt.Sprintf("Nothing was done, because the reason is longer than %d bytes.", maxReason), false, nil
 		}
 		if err := store.LockClauses(ctx, tx); err != nil {
-			return "", err
+			return "", false, err
 		}
 		s, err := Look(ctx, tx, c.WorkItemID, q)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if s == nil || s.entry == 0 {
-			return "This pull request is not in the queue.", nil
+			return "This pull request is not in the queue.", false, nil
 		}
 		if s.Test != nil && s.Test.Landing {
-			return "It is too late. Pit is merging this pull request now.", nil
+			return "It is too late. Pit is merging this pull request now.", false, nil
 		}
-		return "Took this pull request out of the queue.", store.EndEntry(ctx, tx, s.entry, store.EntryHeld, c.Actor, c.Args)
+		return "Took this pull request out of the queue.", true, store.EndEntry(ctx, tx, s.entry, store.EntryHeld, c.Actor, c.Args)
 	}
 }
 
 // repair lets a pull request of the queue go on, although the target branch fails its own workflows.
-func repair(ctx context.Context, tx pgx.Tx, c command.Call, q *policy.Queue) (string, error) {
+func repair(ctx context.Context, tx pgx.Tx, c command.Call, q *policy.Queue) (string, bool, error) {
 	if err := store.LockClauses(ctx, tx); err != nil {
-		return "", err
+		return "", false, err
 	}
 	s, err := Look(ctx, tx, c.WorkItemID, q)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	switch {
 	case s == nil || s.entry == 0:
-		return "Nothing was done. Put this pull request into the queue first.", nil
+		return "Nothing was done. Put this pull request into the queue first.", false, nil
 	case s.Pause == nil || s.Pause.Reason != store.Broken:
-		return "Nothing was done, because the queue is not paused by a broken target branch.", nil
+		return "Nothing was done, because the queue is not paused by a broken target branch.", false, nil
 	}
 	if err := store.MarkRepair(ctx, tx, s.entry); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return "This pull request goes first, to repair the target branch.", store.Request(ctx, tx, c.WorkItemID, store.RunTest)
+	return "This pull request goes first, to repair the target branch.", true, store.Request(ctx, tx, c.WorkItemID, store.RunTest)
 }
 
-func resume(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+func resume(ctx context.Context, tx pgx.Tx, c command.Call) (string, bool, error) {
 	if c.Args != "" {
-		return "Nothing was done. Write only `/pit resume`.", nil
+		return "Nothing was done. Write only `/pit resume`.", false, nil
 	}
 	if err := store.LockClauses(ctx, tx); err != nil {
-		return "", err
+		return "", false, err
 	}
 	switch paused, err := store.Resume(ctx, tx, c.WorkItemID, c.Actor); {
 	case err != nil:
-		return "", err
+		return "", false, err
 	case !paused:
-		return "The queue is not paused.", nil
+		return "The queue is not paused.", true, nil
 	}
-	return "The queue goes on.", nil
+	return "The queue goes on.", true, nil
 }

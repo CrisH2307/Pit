@@ -88,7 +88,38 @@ func Text(v View) string {
 	return b.String()
 }
 
-const byHand = "You can also write the clauses yourself, as a list below a heading `Requirements`."
+const byHand = "You can write the clauses yourself. Put a list like this into the text of the issue:\n\n" +
+	"```\n## Requirements\n\n- Write one rule on each line.\n- Start each line with a minus sign and a space.\n```"
+
+// help says how to get a draft without an AI. If Pit sees a mistake, it says how to repair it.
+func help(v View) string {
+	if len(domain.OwnClauses(v.HTML)) > 0 {
+		return "Edit the list in the issue, and Pit reads it again."
+	}
+	h := domain.FindHint(v.HTML)
+	if h == nil {
+		return byHand
+	}
+	text := ""
+	if v.Requirement.Reason != h.Why {
+		text = "Pit cannot read the clauses in the text itself, because " + h.Why + ".\n\n"
+	}
+	if h.Line != "" {
+		text += "This is the line with the mistake:\n\n" + fenced(h.Line+"\n") + "\n\n"
+	}
+	switch {
+	case h.Do != "":
+		return text + h.Do
+	case len(h.Rules) == 0:
+		return text + byHand
+	}
+	list := "## Requirements\n\n"
+	for _, one := range h.Rules {
+		list += "- " + escape(one) + "\n"
+	}
+	return text + "If these are your rules, replace that part of the issue with this text. " +
+		"Check it first, because Pit guessed where each rule starts and removed signs such as `-` before it.\n\n" + fenced(list)
+}
 
 // current reports if Pit has read the current text of the issue, or if that text does not matter any more.
 func current(v View) bool {
@@ -119,28 +150,49 @@ func issue(v View) (text, next string) {
 		if v.State != domain.Open {
 			when = "when the issue is open again"
 		}
-		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again %s.\n\n%s", r.Reason, when, byHand), ""
+		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit tries again %s.\n\n%s", r.Reason, when, help(v)), ""
 	case r.Reason != "":
-		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit, or when it is opened again.\n\n%s", r.Reason, byHand), ""
+		return fmt.Sprintf("**Pit: Not analysed**, because %s. Pit reads the issue again after the next edit, or when it is opened again.\n\n%s", r.Reason, help(v)), ""
 	}
 	if r.Approved {
 		return fmt.Sprintf("**Pit: APPROVED** requirement #%d\n\n%s", v.Number, block(v.Number, r)), fmt.Sprintf("\n\n"+
 			"Next: the clauses become active when a pull request with the line `Requirement: #%d` is merged into the target branch. "+
 			"If the text of this issue changes before that, it needs a new approval. "+
-			"If this exists already, an approver writes `/pit approve %s baseline`.", v.Number, r.Code)
+			"If this already works today, an approver writes `/pit approve %s baseline`, and the clauses count now.", v.Number, r.Code)
 	}
 	note := ""
-	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {
-		note = "\n\nThere is other text below the heading `Requirements` or in a footnote. Only the list counts, so check if a clause needs that text."
+	if own := domain.ReadList(v.HTML); !r.ByAI && slices.Equal(own.Clauses, r.Clauses) {
+		note = listNotes(v.Number, own)
 	}
 	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s", v.Number, block(v.Number, r), note, confidence(r)), fmt.Sprintf("\n\n"+
-		"Next: an approver writes `/pit approve %s` in a new comment, or `/pit approve %s baseline` if this already exists.", r.Code, r.Code)
+		"Next: an approver copies one of these commands into a new comment.\n\n"+
+		"- If this is not built yet: `/pit approve %s`. The rules count after the linked pull request is merged.\n"+
+		"- If this already works today: `/pit approve %s baseline`. The rules count now.", r.Code, r.Code)
+}
+
+// listNotes says what an approver must check in a list that a person wrote.
+func listNotes(number int, own domain.List) (text string) {
+	if own.More {
+		text += "\n\nThere is other text below the heading of the list or in a footnote. Only the list counts, so check if a clause needs that text."
+	}
+	if own.Ignored {
+		text += "\n\nThe list below `Acceptance Criteria` does not count, because there is a heading `Requirements` too."
+	}
+	if len(own.Long) > 0 {
+		var names []string
+		for _, n := range own.Long {
+			names = append(names, fmt.Sprintf("`#%d.%d`", number, n))
+		}
+		text += "\n\n**Check this first.** More than one line in the issue became one clause: " + strings.Join(names, ", ") +
+			". If these lines are several rules, start each one with a minus sign and a space, and with no spaces before the minus sign."
+	}
+	return text
 }
 
 // proposal shows the rules that the AI found for /pit baseline, until the issue has a list of its own.
 func proposal(v View) string {
 	p, r := v.Proposal, v.Requirement
-	if own, _ := domain.OwnClauses(v.HTML); p == nil || v.State != domain.Open || len(own) > 0 || r != nil && (r.Approved || r.Active) {
+	if p == nil || v.State != domain.Open || len(domain.OwnClauses(v.HTML)) > 0 || r != nil && (r.Approved || r.Active) {
 		return ""
 	}
 	switch {
@@ -166,7 +218,7 @@ func proposal(v View) string {
 
 var (
 	startMark = regexp.MustCompile(`^([>#+-]|\d+[.)] )`) // It would start a quote, a heading or a list.
-	special   = regexp.MustCompile(`[\\<*~]|\b_+|_+\b`)
+	special   = regexp.MustCompile(`[\\<*~[]|&(?:#\w+|\w+);|\b_+|_+\b`)
 )
 
 // escape prepares a text for a copy into an issue, so that GitHub shows it there word for word. It is one line,
@@ -175,7 +227,12 @@ func escape(text string) string {
 	parts := strings.Split(text, "`")
 	for i := range parts {
 		if i%2 == 0 || i == len(parts)-1 {
-			parts[i] = special.ReplaceAllStringFunc(parts[i], func(s string) string { return `\` + strings.Join(strings.Split(s, ""), `\`) })
+			parts[i] = special.ReplaceAllStringFunc(parts[i], func(s string) string {
+				if s[0] == '&' {
+					return `\` + s
+				}
+				return `\` + strings.Join(strings.Split(s, ""), `\`)
+			})
 		}
 	}
 	text = strings.Join(parts, "`")

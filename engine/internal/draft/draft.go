@@ -82,7 +82,7 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			}
 			r.Replaces = append(r.Replaces, *c)
 		}
-		own, _ := domain.OwnClauses(snap.HTML)
+		own := domain.OwnClauses(snap.HTML)
 		if r.Reason != "" {
 			// Without the old clause, nobody can see what an approval would replace.
 		} else if domain.ReadHTML(snap.HTML) != nil {
@@ -93,6 +93,9 @@ func Run(db *store.Store, model AI, isApprover func(login string) bool) jobs.Han
 			r.Reason = fmt.Sprintf("the text is longer than %d characters. Split the issue", domain.MaxTextLength)
 		} else if model == nil {
 			r.Reason = "no AI is set up"
+			if h := domain.FindHint(snap.HTML); h != nil {
+				r.Reason = h.Why
+			}
 		} else {
 			r.ByAI = true
 			var found Output

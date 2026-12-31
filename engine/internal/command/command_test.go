@@ -67,11 +67,11 @@ func start(t *testing.T) *pit {
 	gh.WriteGap = 0
 	p := &pit{T: t, fake: fake, sql: sql, gh: gh}
 	p.exec(`CREATE TABLE notes (id bigint GENERATED ALWAYS AS IDENTITY, text text NOT NULL)`)
-	note := func(ctx context.Context, tx pgx.Tx, c command.Call) (string, error) {
+	note := func(ctx context.Context, tx pgx.Tx, c command.Call) (string, bool, error) {
 		if _, err := tx.Exec(ctx, `INSERT INTO notes (text) VALUES ($1)`, c.Args); err != nil {
-			return "", err
+			return "", false, err
 		}
-		return "Noted.", p.fail
+		return "Noted.", true, p.fail
 	}
 	p.poller = &intake.Poller{GitHub: gh, Store: db, Repo: githubtest.Repo, Log: log}
 	p.runner = &jobs.Runner{Store: db, Log: log, Handlers: map[store.Kind]jobs.Handler{
@@ -149,6 +149,19 @@ func (p *pit) answer(number int) string {
 	return own[0][strings.LastIndex(own[0], "\n")+1:]
 }
 
+func (p *pit) mustHaveReactions(number int, id int64, want ...string) {
+	p.Helper()
+	for _, c := range p.fake.Comments(number) {
+		if c.ID == id {
+			if !slices.Equal(c.Reactions, want) {
+				p.Errorf("%q has the reactions %q, want %q", c.Body, c.Reactions, want)
+			}
+			return
+		}
+	}
+	p.Errorf("no comment %d on %d", id, number)
+}
+
 // open starts Pit and then opens an issue that Pit knows.
 func (p *pit) open() int {
 	p.Helper()
@@ -180,6 +193,11 @@ func TestAC26_OtherPeopleChangeNothing(t *testing.T) {
 	p.poll(true)
 	p.work()
 	p.mustHaveNotes()
+	for _, c := range p.fake.Comments(n) {
+		if len(c.Reactions) > 0 {
+			t.Fatalf("Pit reacted to %q of %q", c.Body, c.Author)
+		}
+	}
 	if got := p.answer(n); got != before {
 		t.Fatalf("the comment now says %q", got)
 	}
@@ -299,6 +317,7 @@ func TestEditedCommandDoesNotRun(t *testing.T) {
 	if got := p.answer(n); !strings.Contains(got, "was edited") {
 		t.Fatalf("answer = %q", got)
 	}
+	p.mustHaveReactions(n, id, "confused")
 
 	// An edit after Pit has read the command changes nothing.
 	id = p.fake.AddComment(n, "Boss", "/pit note mine")
@@ -342,16 +361,137 @@ func TestAnswers(t *testing.T) {
 	if len(p.fake.Comments(n)) != 0 {
 		t.Fatal("Pit wrote on a closed issue without a command")
 	}
-	for _, tc := range []struct{ command, want string }{
-		{"/pit confirm", "`confirm` is not in this version yet."},
-		{"/pit <b>@everyone</b>", "Pit does not know this command."},
-		{"/pit", "Pit does not know this command."},
-		{"/pit NOTE x\nwith more words", "Noted."},
+	for _, tc := range []struct{ command, want, reaction string }{
+		{"/pit confirm", "`confirm` is not in this version yet.", "confused"},
+		{"/pit <b>@everyone</b>", "Pit does not know this command.", "confused"},
+		{"/pit", "Pit does not know this command.", "confused"},
+		{"/pit NOTE x\nwith more words", "Noted.", "+1"},
 	} {
-		p.fake.AddComment(n, "Boss", tc.command)
+		id := p.fake.AddComment(n, "Boss", tc.command)
 		p.see()
+		p.mustHaveReactions(n, id, tc.reaction)
 		if got := p.answer(n); got != "Last command: "+tc.want {
 			t.Errorf("%q: answer = %q, want %q", tc.command, got, tc.want)
+		}
+	}
+}
+
+func reacts(r *http.Request) bool { return strings.HasSuffix(r.URL.Path, "/reactions") }
+
+// The answer is in Pit's comment before the command gets its reaction, and each command gets one reaction.
+func TestReactionComesAfterTheAnswer(t *testing.T) {
+	p := start(t)
+	n := p.open()
+	one, two := p.fake.AddComment(n, "Boss", "/pit note one"), p.fake.AddComment(n, "Boss", "/pit nothing")
+	count := 0
+	p.fake.Before(func(r *http.Request) {
+		if reacts(r) {
+			count++
+			if got := p.answer(n); got != "Last command: Pit does not know this command." {
+				t.Errorf("the reaction came when the answer was %q", got)
+			}
+		}
+	})
+	for range 3 {
+		p.see()
+		p.poll(true)
+		p.work()
+	}
+	p.mustHaveReactions(n, one, "+1")
+	p.mustHaveReactions(n, two, "confused")
+	if count != 2 {
+		t.Fatalf("Pit sent %d reactions, want 2", count)
+	}
+}
+
+func TestReactionWaitsForGitHub(t *testing.T) {
+	p := start(t)
+	n := p.open()
+	one, two := p.fake.AddComment(n, "Boss", "/pit note one"), p.fake.AddComment(n, "Boss", "/pit note two")
+	tries := 0
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if !reacts(r) {
+			return false
+		}
+		tries++
+		if tries == 2 { // The first reaction arrived, and the second one does not.
+			w.WriteHeader(http.StatusBadGateway)
+			return true
+		}
+		return false
+	})
+	p.see()
+	p.mustHaveReactions(n, one, "+1")
+	p.mustHaveReactions(n, two, "+1")
+	if tries != 3 {
+		t.Fatalf("%d tries, want 3", tries)
+	}
+	p.mustHaveNotes("one", "two")
+}
+
+// Pit's own comment has a higher revision, because this database is new. The reaction waits for the repaired comment.
+func TestReactionWaitsForTheHigherRevision(t *testing.T) {
+	p := start(t)
+	n := p.open()
+	for _, c := range p.fake.Comments(n) {
+		p.fake.EditComment(c.ID, "<!-- pit item=1 revision=9 -->\nfrom another database")
+	}
+	id := p.fake.AddComment(n, "Boss", "/pit note x")
+	p.fake.Before(func(r *http.Request) {
+		if reacts(r) && p.answer(n) != "Last command: Noted." {
+			t.Error("the reaction came before the answer")
+		}
+	})
+	p.see()
+	p.mustHaveReactions(n, id, "+1")
+}
+
+func TestReactionIsGivenUpAfterALongOutage(t *testing.T) {
+	p := start(t)
+	n := p.open()
+	p.fake.AddComment(n, "Boss", "/pit note x")
+	tries := 0
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if !reacts(r) {
+			return false
+		}
+		if tries++; tries == 5 {
+			p.exec(`UPDATE commands SET ran_at = ran_at - interval '11 minutes'`)
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		return true
+	})
+	p.see()
+	if got := p.answer(n); tries != 5 || got != "Last command: Noted." {
+		t.Fatalf("%d tries, answer %q", tries, got)
+	}
+}
+
+// A reaction that GitHub refuses must not stop Pit's comment.
+func TestRefusedReactionIsGivenUp(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity} {
+		p := start(t)
+		n := p.open()
+		p.fake.AddComment(n, "Boss", "/pit note x")
+		tries := 0
+		p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+			if reacts(r) {
+				tries++
+				w.WriteHeader(status)
+				w.Write([]byte(`{"message": "no"}`))
+				return true
+			}
+			return false
+		})
+		p.see()
+		p.poll(true)
+		p.work()
+		if got := p.answer(n); tries != 1 || got != "Last command: Noted." {
+			t.Errorf("status %d: %d tries, answer %q", status, tries, got)
+		}
+		var failed int
+		if err := p.sql.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE state = 'failed'`).Scan(&failed); err != nil || failed > 0 {
+			t.Errorf("status %d: %d failed jobs, %v", status, failed, err)
 		}
 	}
 }
