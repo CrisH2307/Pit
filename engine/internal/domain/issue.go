@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -72,23 +73,38 @@ func Hash(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// OwnClauses returns the list below a heading "Requirements". With it, people write the clauses themselves. The list
-// ends at the next text that is not part of it. A smaller heading can start another part of the list. More reports if
-// there is other text below the heading or in a footnote.
+// OwnClauses returns the list below a heading "Requirements", or "Acceptance Criteria" if there is no such heading.
+// With it, people write the clauses themselves. The list ends at the next text that is not part of it. A smaller
+// heading can start another part of the list. More reports if there is other text below the heading or in a footnote.
 func OwnClauses(html string) (clauses []string, more bool) {
+	clauses, _, more = ownClauses(html)
+	return clauses, more
+}
+
+// LongClauses returns the numbers of the clauses that people wrote on more than one line. A second line can be a rule
+// of its own, if only its "- " is missing or wrong.
+func LongClauses(html string) []int {
+	_, long, _ := ownClauses(html)
+	return long
+}
+
+func ownClauses(html string) (clauses []string, long []int, more bool) {
 	level := 0     // of the heading "Requirements". 0: outside
 	last := 0      // the list item of the newest clause
 	ended := false // The list of this heading is complete.
 	found, _ := lines(html)
+	kind := topKind(found)
 	for _, l := range found {
 		if l.foot {
 			break // Footnotes are always at the end.
 		}
 		switch {
-		case l.level > 0 && l.item == 0 && !l.quote:
-			if strings.EqualFold(strings.TrimRight(l.text, ": "), "requirements") {
+		case l.isHeading():
+			if level > 0 && l.level > level {
+				// It starts another part of the same list.
+			} else if headingKind(l.text) == kind {
 				level = l.level
-			} else if l.level <= level {
+			} else {
 				level = 0
 			}
 			last, ended = 0, false
@@ -108,7 +124,10 @@ func OwnClauses(html string) (clauses []string, more bool) {
 			}
 			clauses[len(clauses)-1] += mark + l.text
 			more = more || l.note
+			if n := len(clauses); !slices.Contains(long, n) {
+				long = append(long, n)
+			}
 		}
 	}
-	return clauses, more
+	return clauses, long, more
 }
