@@ -101,7 +101,7 @@ func start(t *testing.T) *pit {
 		store.Comment:      comment.Write(gh, db, nil),
 		store.Check:        comment.Check,
 		store.Draft:        draft.Run(db, nil, isApprover),
-		store.RunCommands:  command.Run(gh, db, isApprover, approval.Commands),
+		store.RunCommands:  command.Run(gh, db, isApprover, approval.Commands, log),
 		store.ProposeRules: propose.Run(gh, db, p.ai, isApprover),
 	}}
 	p.readme("# Shop <!-- hidden -->\n\n" + years)

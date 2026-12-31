@@ -126,7 +126,7 @@ func run(ctx context.Context, getenv func(string) string, logs io.Writer) error 
 			store.Check:   comment.Check,
 			store.Box:     comment.Box(gh, db, log),
 
-			store.RunCommands: command.Run(gh, db, rules.IsApprover, commands),
+			store.RunCommands: command.Run(gh, db, rules.IsApprover, commands, log),
 			store.ReadFiles:   queue.ReadFiles(gh, db),
 		},
 	}

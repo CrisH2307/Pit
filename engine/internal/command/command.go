@@ -4,6 +4,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -37,7 +38,7 @@ var later = []string{"confirm"}
 
 // Run runs the waiting commands of an item, oldest first. The effects and the answers are saved together with
 // the job, so a command acts exactly once.
-func Run(gh GitHub, db *store.Store, isApprover func(login string) bool, known map[string]Func) jobs.Handler {
+func Run(gh GitHub, db *store.Store, isApprover func(login string) bool, known map[string]Func, log *slog.Logger) jobs.Handler {
 	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
 		waiting, err := db.WaitingCommands(ctx, j.WorkItemID)
 		if err != nil {
@@ -67,6 +68,10 @@ func Run(gh GitHub, db *store.Store, isApprover func(login string) bool, known m
 					if reaction = store.Confused; worked {
 						reaction = store.ThumbsUp
 					}
+				} else {
+					// GitHub shows nothing, so an approver whose name is wrong in the policy file finds the reason only here. If another
+					// command of this job fails, the job runs again and the line comes again.
+					log.Warn("Pit ignored a command, because this person is not in approvers of the policy file", "person", c.Actor, "item", c.Item)
 				}
 				if err := store.AnswerCommand(ctx, tx, c.CommentID, answer, reaction); err != nil {
 					return err
