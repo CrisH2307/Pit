@@ -46,7 +46,7 @@ func TestWaysToWriteRequirements(t *testing.T) {
 			fix := "example"
 			if h.Do != "" {
 				fix = "do"
-			} else if slices.Equal(h.Rules, rules) && h.Intro == nil {
+			} else if slices.Equal(h.Rules, rules) {
 				fix = "copy"
 			}
 			if fix != tc.Fix || fix != "copy" && h.Rules != nil {
@@ -97,12 +97,13 @@ func TestRequirementsWinOverAcceptanceCriteria(t *testing.T) {
 func TestIgnoredCriteria(t *testing.T) {
 	list := "<ul><li>one</li></ul>"
 	for html, want := range map[string]bool{
-		"<h2>Requirements</h2>" + list + "<h2>Acceptance Criteria</h2>" + list:           true,
-		"<h2>Requirements</h2>" + list + "<h3>Acceptance Criteria</h3>" + list:           false, // It is a part of the list.
-		"<h2>Requirements</h2>" + list + "<h2>Acceptance Criteria</h2><p>none</p>":       false,
-		"<h2>Acceptance Criteria</h2>" + list:                                            false,
-		"<h2>Requirements</h2><p>See below.</p><h2>Acceptance Criteria</h2>" + list:      true,
-		"<h2>Requirements</h2>" + list + "<h2>Acceptance Criteria</h2><h2>N</h2>" + list: false,
+		"<h2>Requirements</h2>" + list + "<h2>Acceptance Criteria</h2>" + list:             true,
+		"<h2>Requirements</h2>" + list + "<h3>Acceptance Criteria</h3>" + list:             false, // It is a part of the list.
+		"<h2>Requirements</h2>" + list + "<h2>Acceptance Criteria</h2><p>none</p>":         false,
+		"<h2>Requirements</h2>" + list + "<h2>Acceptance Criteria</h2><h3>API</h3>" + list: true,
+		"<h2>Acceptance Criteria</h2>" + list:                                              false,
+		"<h2>Requirements</h2><p>See below.</p><h2>Acceptance Criteria</h2>" + list:        true,
+		"<h2>Requirements</h2>" + list + "<h2>Acceptance Criteria</h2><h2>N</h2>" + list:   false,
 	} {
 		if got := ReadList(html).Ignored; got != want {
 			t.Errorf("%s: got %v", html, got)
@@ -113,39 +114,49 @@ func TestIgnoredCriteria(t *testing.T) {
 	}
 }
 
+func TestListBelowASmallerHeading(t *testing.T) {
+	h := FindHint("<h2>Requirments</h2><h3>API</h3><ul><li>one</li></ul>")
+	if h == nil || h.Line != "Requirments" || !strings.Contains(h.Do, "instead of this line") {
+		t.Errorf("got %+v", h)
+	}
+}
+
 // A corrected text must not lose or change anything. If Pit does not understand every line, it shows no such text.
 func TestCorrectedList(t *testing.T) {
 	head := "<h2>Requirements</h2>"
 	for name, tc := range map[string]struct {
-		html         string
-		intro, rules []string
+		html  string
+		rules []string
 	}{
-		"introduction":       {head + "<p>Never do this:<br>delete it<br>rename it</p>", []string{"Never do this:"}, []string{"delete it", "rename it"}},
-		"typo above lines":   {"<h2>Requirments</h2><p>-one<br>-two</p>", nil, []string{"one", "two"}},
-		"plain line":         {"<p>Requirements<br>1)one<br>2)A two</p>", nil, []string{"one", "A two"}},
-		"next heading":       {head + "<p>one</p><h2>Notes</h2><p>two</p>", nil, []string{"one"}},
-		"versions":           {head + "<p>1.x clients work<br>2.x clients get a warning</p>", nil, []string{"1.x clients work", "2.x clients get a warning"}},
-		"options":            {head + "<p>--dry-run changes nothing<br>-v prints the version<br>-5 degrees</p>", nil, []string{"--dry-run changes nothing", "-v prints the version", "-5 degrees"}},
-		"wrapped line":       {head + "<p>-Invoices stay<br>for 7 years<br>-A sent invoice</p>", nil, nil},
-		"mixed signs":        {head + "<p>-one<br>•two</p>", nil, nil},
-		"parts":              {head + "<h3>API</h3><p>one</p><h3>UI</h3><p>two</p>", nil, nil},
-		"later introduction": {head + "<p>one<br>Never:<br>two</p>", nil, nil},
-		"supersedes":         {head + "<p>Supersedes: #1.1<br>one</p>", nil, nil},
-		"only supersedes":    {head + "<ul><li>Supersedes: #1.1</li></ul>", nil, nil},
-		"link":               {head + `<p>see <a href="https://example.com">this</a></p>`, nil, nil},
-		"code":               {head + "<pre>- one\n  - two</pre>", nil, nil},
-		"nothing below":      {head + "<h2>Notes</h2><p>two</p>", nil, nil},
-		"only a colon":       {head + "<p>Later:</p>", nil, nil},
-		"long rule":          {head + "<p>" + strings.Repeat("x", MaxClauseLength+1) + "</p>", nil, nil},
-		"many rules":         {head + strings.Repeat("<p>x</p>", MaxClauses+1), nil, nil},
-		"footnote":           {head + `<section data-footnotes=""><ol><li>a note</li></ol></section>`, nil, nil},
+		"introduction":       {head + "<p>Never do this:<br>delete it<br>rename it</p>", nil},
+		"typo above lines":   {"<h2>Requirments</h2><p>-one<br>-two</p>", []string{"one", "two"}},
+		"plain line":         {"<p>Requirements<br>1)one<br>2)A two</p>", []string{"one", "A two"}},
+		"next heading":       {head + "<p>one</p><h2>Notes</h2><p>two</p>", []string{"one"}},
+		"versions":           {head + "<p>1.x clients work<br>2.x clients get a warning</p>", []string{"1.x clients work", "2.x clients get a warning"}},
+		"options":            {head + "<p>--dry-run changes nothing<br>-v prints the version<br>-5 degrees</p>", []string{"--dry-run changes nothing", "-v prints the version", "-5 degrees"}},
+		"wrapped line":       {head + "<p>-Invoices stay<br>for 7 years<br>-A sent invoice</p>", nil},
+		"line between":       {head + "<p>one</p><hr><p>two</p>", nil},
+		"part after a rule":  {head + "<p>one</p><h3>UI</h3><p>two</p>", nil},
+		"mixed signs":        {head + "<p>-one<br>•two</p>", nil},
+		"parts":              {head + "<h3>API</h3><p>one</p><h3>UI</h3><p>two</p>", nil},
+		"later introduction": {head + "<p>one<br>Never:<br>two</p>", nil},
+		"supersedes":         {head + "<p>Supersedes: #1.1<br>one</p>", nil},
+		"only supersedes":    {head + "<ul><li>Supersedes: #1.1</li></ul>", nil},
+		"link":               {head + `<p>see <a href="https://example.com">this</a></p>`, nil},
+		"code":               {head + "<pre>- one\n  - two</pre>", nil},
+		"nothing below":      {head + "<h2>Notes</h2><p>two</p>", nil},
+		"only a colon":       {head + "<p>Later:</p>", nil},
+		"long rule":          {head + "<p>" + strings.Repeat("x", MaxClauseLength+1) + "</p>", nil},
+		"many rules":         {head + strings.Repeat("<p>x</p>", MaxClauses+1), nil},
+		"footnote":           {head + `<section data-footnotes=""><ol><li>a note</li></ol></section>`, nil},
 	} {
 		h := FindHint(tc.html)
-		if h == nil || !slices.Equal(h.Intro, tc.intro) || !slices.Equal(h.Rules, tc.rules) || h.Do != "" {
+		if h == nil || !slices.Equal(h.Rules, tc.rules) || h.Do != "" {
 			t.Errorf("%s: got %+v", name, h)
 		}
 	}
 	for name, html := range map[string]string{
+		"setting":      "<pre>requirements:\n  - docker</pre>",
 		"broken HTML":  head + "<p",
 		"topics":       "<ul><li>Requirements</li><li>Budget</li></ul>",
 		"one per part": "<h2>Requirement 1</h2><p>one</p><h2>Requirement 2</h2><p>two</p>",

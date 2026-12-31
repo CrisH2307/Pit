@@ -114,14 +114,11 @@ func help(v View) string {
 		return text + byHand
 	}
 	list := "## Requirements\n\n"
-	for _, one := range h.Intro {
-		list += escape(one) + "\n\n"
-	}
 	for _, one := range h.Rules {
 		list += "- " + escape(one) + "\n"
 	}
 	return text + "If these are your rules, replace that part of the issue with this text. " +
-		"Check it first, because Pit guessed where each rule starts.\n\n" + fenced(list)
+		"Check it first, because Pit guessed where each rule starts and removed signs such as `-` before it.\n\n" + fenced(list)
 }
 
 // current reports if Pit has read the current text of the issue, or if that text does not matter any more.
@@ -219,7 +216,7 @@ func proposal(v View) string {
 
 var (
 	startMark = regexp.MustCompile(`^([>#+-]|\d+[.)] )`) // It would start a quote, a heading or a list.
-	special   = regexp.MustCompile(`[\\<*~&[]|\b_+|_+\b`)
+	special   = regexp.MustCompile(`[\\<*~[]|&(?:#\w+|\w+);|\b_+|_+\b`)
 )
 
 // escape prepares a text for a copy into an issue, so that GitHub shows it there word for word. It is one line,
@@ -228,7 +225,12 @@ func escape(text string) string {
 	parts := strings.Split(text, "`")
 	for i := range parts {
 		if i%2 == 0 || i == len(parts)-1 {
-			parts[i] = special.ReplaceAllStringFunc(parts[i], func(s string) string { return `\` + strings.Join(strings.Split(s, ""), `\`) })
+			parts[i] = special.ReplaceAllStringFunc(parts[i], func(s string) string {
+				if s[0] == '&' {
+					return `\` + s
+				}
+				return `\` + strings.Join(strings.Split(s, ""), `\`)
+			})
 		}
 	}
 	text = strings.Join(parts, "`")

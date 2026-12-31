@@ -14,8 +14,8 @@ type Hint struct {
 	Why  string // ends a sentence with "because"
 	Line string // the line with the mistake, or empty
 	Do   string // what repairs it, or empty
-	// Intro and Rules are a corrected text, if Pit understood every line. Otherwise a copy of it would lose something.
-	Intro, Rules []string
+	// Rules are a corrected list, if Pit understood every line. Otherwise a copy of it would lose something.
+	Rules []string
 }
 
 // The kinds of headings that start a list of requirements.
@@ -62,6 +62,9 @@ func around(r rune) bool {
 
 // almostHeading also accepts a sign # and small typing errors.
 func almostHeading(text string) bool {
+	if len(text) > maxHeading {
+		return false
+	}
 	for _, part := range parts(strings.TrimLeft(text, "# ")) {
 		found := false
 		for name := range headings {
@@ -134,12 +137,13 @@ func FindHint(html string) *Hint {
 		if kind == criteria {
 			h.Why = "there is no list below the heading `Acceptance Criteria`"
 		}
-		h.correct(found[i+1:])
+		h.correct(below(found, i))
 		return h
 	}
 	for i, l := range found {
-		if l.depth > 0 && !l.quote && !l.code || !almostHeading(l.text) {
-			continue // A list item is probably one of several topics.
+		// A list item is probably one of several topics, and code can have a setting with this name.
+		if l.depth > 0 && !l.quote && !l.code || l.code && !strings.HasPrefix(l.text, "#") || !almostHeading(l.text) {
+			continue
 		}
 		h := &Hint{Line: l.text}
 		switch {
@@ -158,36 +162,37 @@ func FindHint(html string) *Hint {
 		default:
 			h.Why = "the line `Requirements` is not a heading"
 		}
-		if i+1 < len(found) && found[i+1].depth > 0 && !found[i+1].quote {
+		if slices.ContainsFunc(below(found, i), func(l line) bool { return l.item != 0 }) {
 			h.Do = "Write `## Requirements` instead of this line."
 		} else {
-			h.correct(found[i+1:])
+			h.correct(below(found, i))
 		}
 		return h
 	}
 	return nil
 }
 
-// correct makes a list out of the lines below a heading. Either all of them have the same sign, or none has one.
-func (h *Hint) correct(below []line) {
-	var intro, rules []string
+// below returns the lines that belong to the heading, or to the line that should be one.
+func below(found []line, i int) []line {
+	rest := found[i+1:]
+	if end := slices.IndexFunc(rest, func(l line) bool {
+		return l.isHeading() && (l.level <= found[i].level || found[i].level == 0)
+	}); end >= 0 {
+		return rest[:end]
+	}
+	return rest
+}
+
+// correct makes a list out of lines that are none on GitHub. Either all of them have the same sign, or none has one.
+func (h *Hint) correct(found []line) {
+	var rules []string
 	sign := ""
-	for _, l := range below {
-		if l.text == "---" || l.isHeading() {
-			if l.level > 0 && len(rules) == 0 {
-				return // Probably each part has its own heading.
-			}
-			break
-		}
-		if l.depth > 0 || l.quote || l.code || strings.TrimSpace(l.refs) != "" || strings.HasSuffix(l.text, "|") || replaceWord.MatchString(l.text) {
-			return // A table, a link or something else that this text would not show.
-		}
-		if strings.HasSuffix(l.text, ":") {
-			if len(rules) > 0 {
-				return
-			}
-			intro = append(intro, l.text) // As a clause, "Never do this:" would change what the next ones mean.
-			continue
+	for _, l := range found {
+		// A line such as "Never do this:" changes what the next ones mean. The others are smaller headings, tables,
+		// links and more that this text would not show.
+		if l.level > 0 || l.depth > 0 || l.quote || l.code || l.text == "---" || strings.TrimSpace(l.refs) != "" ||
+			strings.HasSuffix(l.text, ":") || strings.HasSuffix(l.text, "|") || replaceWord.MatchString(l.text) {
+			return
 		}
 		mark, text := "none", l.text
 		if m := badItem.FindStringSubmatch(text); m != nil {
@@ -198,7 +203,5 @@ func (h *Hint) correct(below []line) {
 		}
 		sign, rules = mark, append(rules, text)
 	}
-	if len(rules) > 0 && len(intro) <= 1 {
-		h.Intro, h.Rules = intro, rules
-	}
+	h.Rules = rules
 }

@@ -88,10 +88,10 @@ func OwnClauses(html string) []string { return ReadList(html).Clauses }
 // ReadList reads the list. It ends at the next text that is not part of it. A smaller heading can start another part
 // of the list.
 func ReadList(html string) (r List) {
-	level := 0       // of the heading "Requirements". 0: outside
-	last := 0        // the list item of the newest clause
-	ended := false   // The list of this heading is complete.
-	outside := false // below a heading "Acceptance Criteria" that does not count
+	level := 0     // of the heading "Requirements". 0: outside
+	last := 0      // the list item of the newest clause
+	ended := false // The list of this heading is complete.
+	outside := 0   // the level of a heading "Acceptance Criteria" that does not count
 	found, _ := lines(html)
 	kind := topKind(found)
 	for _, l := range found {
@@ -108,9 +108,17 @@ func ReadList(html string) (r List) {
 			case l.level <= level:
 				level = 0
 			}
-			last, ended, outside = 0, false, level == 0 && here == criteria
+			switch {
+			case level > 0:
+				outside = 0
+			case here == criteria:
+				outside = l.level
+			case l.level <= outside:
+				outside = 0
+			}
+			last, ended = 0, false
 		case level == 0:
-			r.Ignored = r.Ignored || outside && l.item != 0
+			r.Ignored = r.Ignored || outside > 0 && l.item != 0
 		case l.item != 0 && !ended && replaceLine.MatchString(l.text): // It says something about the whole issue.
 		case l.item == 0 || ended:
 			r.More = r.More || l.text != "---"

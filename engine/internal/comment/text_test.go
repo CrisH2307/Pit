@@ -76,8 +76,8 @@ func TestMistakeInTheForm(t *testing.T) {
 	const line = "This is the line with the mistake:\n\n```\n"
 	for name, tc := range map[string]struct{ body, want, not string }{
 		"heading": {"##Requirements\n\n- one @all", line + "##Requirements\n```\n\nWrite `## Requirements` instead of this line.", "@all"},
-		"both":    {"##Requirements\n\nkeep a*b\n[@all] &copy;", line + "##Requirements\n```\n\nIf these are your rules, replace that part of the issue with this text. Check it first, because Pit guessed where each rule starts.\n\n```\n## Requirements\n\n- keep a\\*b\n- \\[@all] \\&copy;\n```", line + "\n"},
-		"list":    {"## Requirements\n\nNever do this:\n1)one\n2)two", "```\n## Requirements\n\nNever do this:\n\n- one\n- two\n```", line},
+		"both":    {"##Requirements\n\nkeep a*b\n[@all] &copy;", line + "##Requirements\n```\n\nIf these are your rules, replace that part of the issue with this text. Check it first, because Pit guessed where each rule starts and removed signs such as `-` before it.\n\n```\n## Requirements\n\n- keep a\\*b\n- \\[@all] \\&copy;\n```", line + "\n"},
+		"list":    {"## Requirements\n\n1)one\n2)two", "```\n## Requirements\n\n- one\n- two\n```", line},
 		"example": {"## Requirements\n\n-one\ntwo", byHand, "two"},
 	} {
 		v := view(nil)
@@ -120,6 +120,21 @@ func TestCopiedListIsWordForWord(t *testing.T) {
 	html := "<h2>Requirements</h2><ul><li>See [docs](<a href=\"https://x.y\">https://x.y</a>) and &amp;copy;</li><li>keep a*b, __init__ and &lt;id&gt;</li></ul>"
 	if got := domain.OwnClauses(html); !slices.Equal(got, want) {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// GitHub refuses a longer comment.
+func TestLongLinesMakeNoLongComment(t *testing.T) {
+	x := strings.Repeat("x", 65_000)
+	for _, html := range []string{"<h2>Requirements</h2><p>" + x + ":<br>one</p>", "<p>" + strings.Repeat("#", 65_000) + "Requirements</p>",
+		"<h2>Requirements</h2><p>" + x + "</p>", "<h2>" + strings.Repeat("Requirment/", 6_000) + "Requirment</h2>",
+		"<h2>Requirements</h2>" + strings.Repeat("<p>**[</p>", 6_000)} {
+		v := view(&store.Requirement{Reason: "no AI is set up"})
+		v.HTML = html
+		v.Requirement.TextHash = domain.TextHash(v.Title, v.HTML)
+		if n := len(Text(v)); n > 10_000 {
+			t.Errorf("%d characters for %.40s", n, html)
+		}
 	}
 }
 
@@ -206,18 +221,19 @@ func TestProposedRules(t *testing.T) {
 
 func TestEscape(t *testing.T) {
 	for text, want := range map[string]string{
-		"A total is > 100 dollars.":       "A total is > 100 dollars.",
-		"> 100 dollars need an approval.": `\> 100 dollars need an approval.`,
-		"# is a sign":                     `\# is a sign`,
-		"- 5 degrees":                     `\- 5 degrees`,
-		"2. March is the last day":        `2\. March is the last day`,
-		"__init__ or a__b":                `\_\_init\_\_ or a__b`,
-		"7 years":                         "7 years",
-		"/users/<id> and *name*":          `/users/\<id> and \*name\*`,
-		"user_name stays, _this_ too":     `user_name stays, \_this\_ too`,
-		`a\b ~~c~~`:                       `a\\b \~\~c\~\~`,
-		"`GET /a/<id>` and <b>":           "`GET /a/<id>` and \\<b>",
-		"one ` and <b>":                   "one ` and \\<b>",
+		"A total is > 100 dollars.":        "A total is > 100 dollars.",
+		"> 100 dollars need an approval.":  `\> 100 dollars need an approval.`,
+		"# is a sign":                      `\# is a sign`,
+		"- 5 degrees":                      `\- 5 degrees`,
+		"2. March is the last day":         `2\. March is the last day`,
+		"__init__ or a__b":                 `\_\_init\_\_ or a__b`,
+		"7 years":                          "7 years",
+		"/users/<id> and *name*":           `/users/\<id> and \*name\*`,
+		"user_name stays, _this_ too":      `user_name stays, \_this\_ too`,
+		`a\b ~~c~~`:                        `a\\b \~\~c\~\~`,
+		"`GET /a/<id>` and <b>":            "`GET /a/<id>` and \\<b>",
+		"one ` and <b>":                    "one ` and \\<b>",
+		"https://x.y/?a=1&b=2 & &lt; &#9;": `https://x.y/?a=1&b=2 & \&lt; \&#9;`,
 	} {
 		if got := escape(text); got != want {
 			t.Errorf("escape(%q) = %q, want %q", text, got, want)
