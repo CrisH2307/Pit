@@ -98,7 +98,7 @@ docker compose restart pit
 docker compose logs -f pit
 ```
 
-The end of the log must say `engine started`, without an `ERROR` after it. Press Ctrl+C to stop watching.
+The end of the log must say `connected to GitHub`, without an `ERROR` after it. Press Ctrl+C to stop watching.
 
 ## 5. Land the first pull request
 
