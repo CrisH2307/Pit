@@ -46,6 +46,11 @@ func Box(gh Checks, db *store.Store, log *slog.Logger) jobs.Handler {
 		if !view.IsPR || view.State != domain.Open || view.HeadSHA == "" {
 			return nothing, nil
 		}
+		if first, err := db.FirstWithHead(ctx, j.WorkItemID, view.HeadSHA); err != nil {
+			return nil, err
+		} else if !first {
+			return nothing, nil
+		}
 		wrote, err := showLine(ctx, gh, view, func() error { return db.BeforeWrite(ctx, j, writeTime, checkAfter) })
 		if errors.Is(err, github.ErrForbidden) {
 			now := time.Now()
@@ -57,7 +62,7 @@ func Box(gh Checks, db *store.Store, log *slog.Logger) jobs.Handler {
 			return nil, err
 		}
 		return func(tx pgx.Tx) error {
-			if wrote { // A worker that lost its job can still write late, so look again. The look at the comment asks for this one.
+			if wrote { // A worker that lost its job can still write late, so look again. After the comment, the look comes here.
 				return store.RequestLater(ctx, tx, j.WorkItemID, store.Check, checkAfter)
 			}
 			return nil

@@ -174,3 +174,39 @@ func TestLateLineIsRepaired(t *testing.T) {
 		t.Fatalf("line %+v", got)
 	}
 }
+
+// One branch can have pull requests into two branches. They share the commit and so the line.
+func TestTwoPullRequestsWithTheSameCommit(t *testing.T) {
+	p, _ := startBox(t)
+	one, two := p.fake.Open("one", true), p.fake.Open("two", true)
+	sha := p.head(one)
+	p.fake.Edit(two, func(it *domain.Item) { it.HeadSHA, it.Body = sha, "Requirement: #9" })
+	p.poll()
+	p.work(true) // It fails if the jobs never end.
+	if got := p.line(one); got.Title != "No requirement linked" {
+		t.Fatalf("line %+v, want the one of the first pull request", got)
+	}
+	p.fake.Edit(one, func(it *domain.Item) { it.State = domain.Closed })
+	p.poll()
+	p.work(true)
+	if got := p.line(two); got.Title != "Requirement #9: not found" {
+		t.Fatalf("line %+v, want the one of the second pull request", got)
+	}
+}
+
+func TestLineIsNotWrittenWithoutTheLease(t *testing.T) {
+	p, _ := startBox(t)
+	p.fake.Open("work", true)
+	p.fake.Before(func(r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/check-runs") {
+			p.exec(`UPDATE jobs SET lease_until = now() WHERE kind = 'box'`)
+		}
+	})
+	p.poll()
+	for range 20 {
+		p.once()
+	}
+	if n := p.lineWrites(); n != 0 {
+		t.Fatalf("%d writes without a lease", n)
+	}
+}
