@@ -1,6 +1,6 @@
 # Set up by hand
 
-The script `./setup` does all of this with a page in your browser. These steps are for people who cannot use it, or who want to see each part. They take the place of step 2 of the [guide](../README.md#set-up).
+The script `./setup` does all of this with a page in your browser. These steps are for people who cannot use it, or who want to see each part. They take the place of `./setup` in step 1 of the [guide](../README.md#set-up).
 
 Make the folder for your key and your policy file first. Never put them into a repository.
 
@@ -30,9 +30,9 @@ At last, open **Install App** on the left, and install it on **Only select repos
 cp policy/example.json ~/.pit/policy.json
 ```
 
-Open `~/.pit/policy.json` and put your GitHub name into `approvers`. Then set your AI: its address, model and prices. The section [Policy file](../README.md#policy-file) explains each value. For a first try without an AI, remove `"ai"` with everything in it, and the comma before it. Pit then accepts clauses that you write yourself, but it finds no clashes.
+Open `~/.pit/policy.json` and put your GitHub name into `approvers`. Then set your AI: its address, model and prices. The section [Policy file](guide.md#policy-file) explains each value. For a first try without an AI, remove `"ai"` with everything in it, and the comma before it. Pit then accepts clauses that you write yourself, but it finds no clashes.
 
-If the repository is private, Pit sends nothing to the AI until you set `private_repositories` to `true`. Read [What goes to the AI](../README.md#what-goes-to-the-ai) first.
+If the repository is private, Pit sends nothing to the AI until you set `private_repositories` to `true`. Read [What goes to the AI](guide.md#what-goes-to-the-ai) first.
 
 If your AI needs a key, put only the key into the file `~/.pit/ai-key`, and then run `chmod 600 ~/.pit/ai-key`.
 
@@ -55,4 +55,4 @@ Leave out the last line of the settings if your AI needs no key, or if you use n
 
 Do this only once. To change a setting later, edit `.env`. The database keeps its first password, so a new one locks Pit out.
 
-**4. Build Pit** with `docker compose build`. This takes about 5 minutes. Then go on with step 3 of the guide.
+**4. Build Pit** with `docker compose build`. This takes about 5 minutes. Then go on with step 2 of the README.

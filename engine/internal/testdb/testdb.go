@@ -20,7 +20,7 @@ func URL(t *testing.T) string {
 		if os.Getenv("CI") != "" {
 			t.Fatal("PIT_TEST_DATABASE_URL is not set")
 		}
-		t.Skip("PIT_TEST_DATABASE_URL is not set, see README.md")
+		t.Skip("PIT_TEST_DATABASE_URL is not set, see docs/develop.md")
 	}
 	u, err := url.Parse(base)
 	if err != nil {
