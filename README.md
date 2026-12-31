@@ -99,7 +99,7 @@ When an approver writes `/pit baseline`, Pit also sends the README and the newes
 
 Pit also shows one line in the box with the CI/CD checks of an open pull request, for example `Requirement #1: active, 1 open warning`. The page behind it has the details. The line is always grey, because the AI can miss a clash, so a green tick would promise too much. GitHub counts grey as passed, so the line stops no merge. Do not make it a required check: if Pit is not running, GitHub would wait for the line and block the merge.
 
-If you created your App before this line existed, Pit works as before and only leaves the line out. To add it, open [github.com/settings/apps](https://github.com/settings/apps), or the settings of your organization. Click **Edit** next to your App, open **Permissions & events**, and set **Checks** to **Read and write**. Save, and accept the new permission on the page of the installed App. Then run `docker compose restart pit`.
+If you created your App before this line existed, Pit works as before and only leaves the line out. To add it, open [github.com/settings/apps](https://github.com/settings/apps), click **Edit** next to your App, and open **Permissions & events**. If the App belongs to an organization, open **Settings**, **Developer settings**, **GitHub Apps** of the organization instead. Under **Repository permissions**, set **Checks** to **Read and write**, and save. GitHub then asks the owner of the repository to accept the new permission, by email and on the page of the installed App. After that, run `docker compose restart pit`.
 
 ### Policy file
 
