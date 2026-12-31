@@ -408,6 +408,9 @@ func TestRunRepairsAndObeysWaits(t *testing.T) {
 	stop()
 	running.Wait()
 
+	// A request that stop() cut off can still reach the server later. So count on a new server.
+	p = start(t)
+	p.poll(true)
 	p.fake.Fault(func(w http.ResponseWriter, _ *http.Request) bool {
 		w.WriteHeader(http.StatusBadGateway) // Pit must wait 30 seconds after this.
 		return true
