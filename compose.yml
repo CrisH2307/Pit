@@ -1,4 +1,4 @@
-# Pit and its database. The README explains the settings, which come from a file .env in this folder.
+# Pit and its database. The guide in docs explains the settings, which come from a file .env in this folder.
 name: pit
 services:
   pit:
