@@ -146,7 +146,7 @@ An approver writes `/pit <command>` as the first words of a new comment. Pit ans
 
 You need Go 1.27 or newer, and Docker.
 
-First start Postgres. If you have no `.env` file yet, the first line writes one. Use only letters and digits in the password, because it becomes part of an address. If `./setup` wrote the file, change `PIT_DB_PORT=0` in it to a free port, for example 5432.
+First start Postgres. If you have no `.env` file yet, the first line writes one. Use only letters and digits in the password, because it becomes part of an address. If the file has the line `PIT_DB_PORT=0`, change it to a free port, for example 5432.
 
 ```
 echo "PIT_DB_PASSWORD=<any password>" > .env
