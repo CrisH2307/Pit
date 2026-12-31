@@ -37,7 +37,7 @@ Pit runs on your own computer. It stores the private key of the App in `~/.pit` 
 
 - **The setup does not start.** Docker with Compose must be running. With Docker Desktop, open it first. On Windows, run the commands in WSL.
 - **Port 8099 is in use.** Run `PIT_SETUP_PORT=8100 ./setup`.
-- **The log shows an `ERROR`, or never says `connected to GitHub`.** The error names what is wrong, for example that the App is not installed on your repository. Press Ctrl+C, correct it, run `docker compose up -d --force-recreate`, and look at the log again with `docker compose logs -f pit`.
+- **The log shows an `ERROR` or a line with `engine:`, or never says `connected to GitHub`.** The error names what is wrong, for example that the App is not installed on your repository, or the line or the part of `~/.pit/policy.json` that has a mistake. Press Ctrl+C, correct it, run `docker compose up -d --force-recreate`, and look at the log again with `docker compose logs -f pit`.
 - **You want to change a setting.** Edit `.env` or the files in `~/.pit`. The database keeps its first password, so a new one locks Pit out.
 
 If you get stuck, [open an issue](https://github.com/CrisH2307/Pit/issues) with the step and the end of the log. Remove private text from it first.
