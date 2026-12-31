@@ -170,7 +170,7 @@ func (s *setup) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	switch r.Method + " " + r.URL.Path {
 	case "GET /" + s.secret + "/":
-		show(w, http.StatusOK, view{Form: &form{Budget: "5", MaxOutput: "4000", AI: true}})
+		show(w, http.StatusOK, view{Form: &form{Budget: "5", MaxOutput: "4000"}})
 	case "POST /" + s.secret + "/":
 		s.send(w, r)
 	case "GET /created": // GitHub sends people here. The state takes the place of the secret.
