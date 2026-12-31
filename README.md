@@ -40,7 +40,7 @@ cd Pit
 ./setup
 ```
 
-This builds Pit, which takes about 5 minutes the first time, and shows an address. Open it in your browser. The page asks for your repository and for the people who may approve. Leave **Use an AI** without a tick for now. You can [add an AI](#add-an-ai) later.
+This builds Pit, which takes about 5 minutes the first time, and shows an address that starts with `http://127.0.0.1:8099/`. Open the whole address in your browser. The page asks for your repository and for the GitHub names of the people who may approve rules. Pit calls them approvers. Leave **Use an AI** without a tick for now. You can [add an AI](#add-an-ai) later.
 
 Then one click brings you to GitHub, which asks you to create an App. Pit writes its comments as this App. It gets the permission to read and write issues, pull requests and checks, and cannot change code. Pit stores its private key in `~/.pit` and the other settings in `.env`. Never put them into a repository.
 
@@ -57,7 +57,7 @@ docker compose logs -f pit
 
 If all is well, the log says `connected to GitHub` within a minute and shows no `ERROR` after it. Press Ctrl+C to stop watching. Pit continues to run. If there is an error, in the log or from Docker itself, it names what is wrong. Press Ctrl+C, correct it, run `docker compose up -d --force-recreate`, and look at the log again.
 
-**4. Write down what already exists.** Pit only knows rules that somebody approved. Open an issue in your repository with a list like this:
+**4. Write down what already exists.** Pit only knows rules that somebody approved. Open an issue in your repository with a list below the heading `Requirements`, like this:
 
 ```
 ## Requirements
@@ -66,9 +66,9 @@ If all is well, the log says `connected to GitHub` within a minute and shows no 
 - A sent invoice cannot be changed.
 ```
 
-Pit answers in about a minute with a comment that shows two commands. Copy the one with `baseline`, because these rules already work today, for example `/pit approve k7mq2x4d baseline`, and write it as a new comment. Pit puts a 👍 on your command and changes its first comment to **ACTIVE**. The rules count from then on. Five to ten rules are a good start: what must never be lost, who may see what, and what other people rely on.
+Pit answers in about a minute with a comment that shows two commands. Copy the one with `baseline`, because these rules already work today, for example `/pit approve k7mq2x4d baseline`, and write it as a new comment. Pit puts a 👍 on your command and changes its first comment to **ACTIVE**. The rules count from then on. Pit calls each of them a clause, and gives it a number like `#1.1`. Five to ten rules are a good start: what must never be lost, who may see what, and what other people rely on.
 
-**5. Try a pull request.** Open a pull request with any small change. Write this line into its description, with the number of your issue:
+**5. Try a pull request.** Open a pull request with any small change into your default branch. Write this line into its description, with the number of your issue:
 
 ```
 Requirement: #1
@@ -103,7 +103,7 @@ The AI can also propose the first rules. Open an issue, for example "Our rules",
 - **Stop:** `docker compose down`. The data stays. With `-v`, Docker also deletes the database with all approvals. If you start again after that, Pit also replaces its old comments, and reads an old issue only after somebody edits it or opens it again.
 - **Update:** `git pull`, then `docker compose up -d --build`.
 - **After a change** in `~/.pit`: `docker compose restart pit`. After a change in `.env`: `docker compose up -d`.
-- **Remove:** `docker compose down -v --rmi local` deletes the database with all approvals and the program. Then open [github.com/settings/apps](https://github.com/settings/apps), click **Edit** next to your App, open **Advanced**, and delete the App. If it belongs to an organization, find it in the settings of the organization. At last, delete the folders `Pit` and `~/.pit`. The comments of Pit stay in your repository.
+- **Remove:** If you turned the merge queue on, first delete its two rules in your repository under **Settings**, **Rules**, **Rulesets**. Otherwise people who are not admins cannot merge any more. `docker compose down -v --rmi local` deletes the database with all approvals and the program. Then open [github.com/settings/apps](https://github.com/settings/apps), click **Edit** next to your App, open **Advanced**, and delete the App. If it belongs to an organization, find it in the settings of the organization. At last, delete the folders `Pit` and `~/.pit`. The comments of Pit stay in your repository.
 
 ## How it works
 
