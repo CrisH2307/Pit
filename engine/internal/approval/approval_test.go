@@ -386,6 +386,27 @@ func TestReplacing(t *testing.T) {
 	p.mustHave("1.2 b")
 }
 
+// The state of the issue is the same after each step, so only the words show that the comment is current.
+func TestPullRequestFollowsTheRules(t *testing.T) {
+	p := start(t)
+	n := p.issue("", "old rule", "second rule")
+	pr := p.open(true, "Requirement: #1")
+	if strings.Contains(p.text(pr), "old rule") {
+		t.Fatal("a draft is shown")
+	}
+	p.approve(n, " baseline")
+	p.shows(pr, "#1: active", "#1.1  old rule", "#1.2  second rule")
+	p.say(n, boss, "/pit retire #1.2 not needed")
+	p.shows(pr, "#1: active", "#1.1  old rule")
+	if strings.Contains(p.text(pr), "second rule") {
+		t.Fatal(p.text(pr))
+	}
+	next := p.issue("Supersedes: #1.1", "new rule")
+	p.approve(next, "")
+	other := p.open(true, fmt.Sprintf("Requirement: #%d", next))
+	p.shows(other, "new rule", "Replaces #1.1 after the merge: old rule")
+}
+
 func TestRetire(t *testing.T) {
 	p := start(t)
 	n := p.issue("", "a", "b")

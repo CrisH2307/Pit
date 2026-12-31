@@ -116,7 +116,7 @@ func line(v View) github.CheckLine {
 	}
 	return github.CheckLine{
 		Neutral: true, Title: title,
-		Summary: strings.TrimSpace(pull(v)) + "\n\nThis line only informs and does not block the merge. The AI can miss a clash.",
+		Summary: strings.TrimSpace(pull(v, maxRules)) + "\n\nThis line only informs and does not block the merge. The AI can miss a clash.",
 	}
 }
 
