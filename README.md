@@ -9,14 +9,14 @@ AI tools write code fast, and agreements get lost just as fast. Pit keeps the ru
 ## How it works
 
 1. **Write your rules** as a list in a GitHub issue.
-2. **Approve them** with one comment. They stay the same until your team changes them, even if somebody edits the issue.
+2. **Approve them** with one comment. Once a rule is active, an edit of the issue does not change it.
 3. **Name the issue** in a pull request, and Pit shows its rules right there, next to your CI/CD checks.
 
-You can also connect an AI model of your choice. Pit then warns you when a new issue breaks a rule (experimental).
+You can also connect an AI model of your choice. Pit can then warn you when a new issue breaks a rule (experimental). Pit runs on your own computer, and only an AI that you connect gets [the text of your issues](docs/guide.md#what-goes-to-the-ai).
 
 ## Set up
 
-You need Docker, Git and a GitHub repository. It takes about 20 minutes on macOS, Linux, or Windows with WSL.
+You need Docker, Git and a GitHub repository that you or your organization owns. It takes about 20 minutes on macOS, Linux, or Windows with WSL.
 
 **1. Start the setup.** Open Docker first, then run:
 
