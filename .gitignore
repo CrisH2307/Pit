@@ -1,0 +1,4 @@
+.env
+.env.new
+*.pem
+bin/
