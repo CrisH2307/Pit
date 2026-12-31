@@ -68,6 +68,8 @@ type Comment struct {
 	Author string
 	Body   string
 
+	Reactions []string // of the App, in the order in which they came
+
 	created, updated time.Time
 }
 
@@ -181,7 +183,7 @@ func (s *Server) AddComment(number int, author, body string) int64 {
 func (s *Server) addComment(number int, author, body string) int64 {
 	s.nextID++
 	s.touch(s.items[number])
-	s.comments = append(s.comments, Comment{s.nextID, number, author, body, s.now, s.now})
+	s.comments = append(s.comments, Comment{ID: s.nextID, Item: number, Author: author, Body: body, created: s.now, updated: s.now})
 	return s.nextID
 }
 
@@ -224,6 +226,7 @@ func (s *Server) Comments(number int) (list []Comment) {
 	defer s.mu.Unlock()
 	for _, c := range s.comments {
 		if c.Item == number {
+			c.Reactions = slices.Clone(c.Reactions)
 			list = append(list, c)
 		}
 	}
@@ -402,6 +405,23 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer(w, 404, map[string]any{"message": "Not Found"})
+	}))
+	mux.HandleFunc("POST "+repo+"/issues/comments/{id}/reactions", s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Content string }
+		json.NewDecoder(r.Body).Decode(&in)
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		i := slices.IndexFunc(s.comments, func(c Comment) bool { return c.ID == id })
+		switch {
+		case i < 0:
+			answer(w, 404, map[string]any{"message": "Not Found"})
+		case in.Content != "+1" && in.Content != "confused": // GitHub knows more, but Pit uses only these.
+			answer(w, 422, map[string]any{"message": "Validation Failed"})
+		case slices.Contains(s.comments[i].Reactions, in.Content):
+			answer(w, 200, map[string]any{"content": in.Content})
+		default: // This changes no update time.
+			s.comments[i].Reactions = append(s.comments[i].Reactions, in.Content)
+			answer(w, 201, map[string]any{"content": in.Content})
+		}
 	}))
 	s.handleGit(mux)
 	s.handleChecks(mux)

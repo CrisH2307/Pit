@@ -551,7 +551,7 @@ func TestShowPulls(t *testing.T) {
 
 func TestOffWithoutThePolicy(t *testing.T) {
 	for name, f := range queue.Commands(nil) {
-		if answer, err := f(t.Context(), nil, command.Call{}); err != nil || !strings.HasPrefix(answer, "The queue is off") {
+		if answer, worked, err := f(t.Context(), nil, command.Call{}); err != nil || worked || !strings.HasPrefix(answer, "The queue is off") {
 			t.Errorf("%s: %q, %v", name, answer, err)
 		}
 	}

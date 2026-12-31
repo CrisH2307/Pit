@@ -146,6 +146,11 @@ func (c *Client) DeleteComment(ctx context.Context, id int64) error {
 	return c.write(ctx, http.MethodDelete, c.path("/issues/comments/%d", id), nil, nil)
 }
 
+// React puts a reaction on a comment of anybody. If the App did that before, nothing changes.
+func (c *Client) React(ctx context.Context, id int64, content string) error {
+	return c.write(ctx, http.MethodPost, c.path("/issues/comments/%d/reactions", id), map[string]string{"content": content}, nil)
+}
+
 const (
 	writeGap      = time.Second
 	writesPerHour = 400 // GitHub allows 500 for new content.

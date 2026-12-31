@@ -27,7 +27,9 @@ func TestDraftText(t *testing.T) {
 	}))
 	want := "<!-- pit item=12 revision=3 -->\n**Pit: DRAFT** of requirement #12\n\n```\n#12.1  One.\n#12.2  Two.\n\nReplaces #3.1: Old.\n\nQuestion: Why?\n```\n\n" +
 		"Confidence: 2 of 5 specified (missing: trigger, outcome, example)\n\n" +
-		"Next: an approver writes `/pit approve abcdefgh` in a new comment, or `/pit approve abcdefgh baseline` if this already exists.\n\nRevision 3, open"
+		"Next: an approver copies one of these commands into a new comment.\n\n" +
+		"- If this is not built yet: `/pit approve abcdefgh`. The rules count after the linked pull request is merged.\n" +
+		"- If this already works today: `/pit approve abcdefgh baseline`. The rules count now.\n\nRevision 3, open"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}

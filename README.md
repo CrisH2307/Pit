@@ -21,7 +21,7 @@ cd Pit
 ./setup
 ```
 
-This builds Pit, which takes about 5 minutes the first time, and shows an address. Open it in your browser. The page asks for your repository, for the people who may approve, and for your AI. The section [Policy file](#policy-file) explains the values of the AI. Without an AI, Pit accepts clauses that you write yourself, but it finds no clashes.
+This builds Pit, which takes about 5 minutes the first time, and shows an address. Open it in your browser. The page asks for your repository, for the people who may approve, and for your AI, if you want to use one. The section [Policy file](#policy-file) explains the values of the AI. Without an AI, Pit accepts clauses that you write yourself, but it finds no clashes.
 
 Then one click brings you to GitHub, which asks you to create an App. Pit writes its comments as this App. It gets the permission to read and write issues, pull requests and checks, and cannot change code. Pit stores its private key in `~/.pit` and the other settings in `.env`. Never put them into a repository.
 
@@ -52,7 +52,7 @@ The first command checks if your AI model finds clashes, see [Test your model](#
 - A sent invoice cannot be changed.
 ```
 
-Pit answers in about a minute with a comment that shows two commands. Copy the one with `baseline`, for example `/pit approve k7mq2x4d baseline`, and write it as a new comment. The clauses count from then on. Five to ten rules are a good start: what must never be lost, who may see what, and what other people rely on.
+Pit answers in about a minute with a comment that shows two commands. Copy the one with `baseline`, because these rules already work today, for example `/pit approve k7mq2x4d baseline`, and write it as a new comment. The clauses count from then on. Five to ten rules are a good start: what must never be lost, who may see what, and what other people rely on.
 
 If you have an AI, it can propose the first rules. Open an issue, for example "Our rules", and write `/pit baseline` as a comment. Pit reads the README and the closed issues of approvers, and its comment shows up to 20 rules with the sentence that each one comes from. Copy the good ones with the heading into the text of the issue, change them if needed, and approve them as above. The AI can be wrong, so read each rule. See [What goes to the AI](#what-goes-to-the-ai) first.
 
@@ -138,7 +138,7 @@ One question to the AI has up to 50 old clauses. To measure whether your model f
 
 ### Commands
 
-An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes. `approve`, `retire`, `dismiss` and `baseline` always work. [The guide of the queue](docs/merge-queue.md#commands) lists the commands for merging. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
+An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes, and puts a reaction on your command: 👍 if it worked, or 😕 if not. The last line of Pit's comment then says why. `approve`, `retire`, `dismiss` and `baseline` always work. [The guide of the queue](docs/merge-queue.md#commands) lists the commands for merging. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 
 **Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. A merge into another branch activates no clause.
 

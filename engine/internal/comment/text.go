@@ -127,14 +127,16 @@ func issue(v View) (text, next string) {
 		return fmt.Sprintf("**Pit: APPROVED** requirement #%d\n\n%s", v.Number, block(v.Number, r)), fmt.Sprintf("\n\n"+
 			"Next: the clauses become active when a pull request with the line `Requirement: #%d` is merged into the target branch. "+
 			"If the text of this issue changes before that, it needs a new approval. "+
-			"If this exists already, an approver writes `/pit approve %s baseline`.", v.Number, r.Code)
+			"If this already works today, an approver writes `/pit approve %s baseline`, and the clauses count now.", v.Number, r.Code)
 	}
 	note := ""
 	if _, more := domain.OwnClauses(v.HTML); more && !r.ByAI {
 		note = "\n\nThere is other text below the heading `Requirements` or in a footnote. Only the list counts, so check if a clause needs that text."
 	}
 	return fmt.Sprintf("**Pit: DRAFT** of requirement #%d\n\n%s%s\n\n%s", v.Number, block(v.Number, r), note, confidence(r)), fmt.Sprintf("\n\n"+
-		"Next: an approver writes `/pit approve %s` in a new comment, or `/pit approve %s baseline` if this already exists.", r.Code, r.Code)
+		"Next: an approver copies one of these commands into a new comment.\n\n"+
+		"- If this is not built yet: `/pit approve %s`. The rules count after the linked pull request is merged.\n"+
+		"- If this already works today: `/pit approve %s baseline`. The rules count now.", r.Code, r.Code)
 }
 
 // proposal shows the rules that the AI found for /pit baseline, until the issue has a list of its own.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -335,6 +336,14 @@ func TestApprovalAfterTheMerge(t *testing.T) {
 	m := regexp.MustCompile("write `(/pit approve [a-z2-7]{8} baseline)`").FindStringSubmatch(p.text(n))
 	p.say(n, boss, m[1])
 	p.mustHave("1.1 a")
+	// The first command was not enough, so it must not look like a success.
+	var got []string
+	for _, c := range p.fake.Comments(n) {
+		got = append(got, c.Reactions...)
+	}
+	if !slices.Equal(got, []string{"confused", "+1"}) {
+		t.Fatalf("reactions = %q", got)
+	}
 }
 
 func TestTwoPullRequestsForOneIssue(t *testing.T) {
