@@ -27,6 +27,7 @@ type GitHub interface {
 	CreateComment(ctx context.Context, number int, body string) error
 	EditComment(ctx context.Context, id int64, body string) error
 	DeleteComment(ctx context.Context, id int64) error
+	React(ctx context.Context, id int64, content string) error
 }
 
 const (
@@ -41,6 +42,11 @@ const (
 // Write makes the comment on GitHub show what the database knows. Without rules, there is no merge queue.
 func Write(gh GitHub, db *store.Store, rules *policy.Queue) jobs.Handler {
 	return func(ctx context.Context, j *store.Job) (func(pgx.Tx) error, error) {
+		// Read these first, so that the comment shows the answer before the command gets its reaction.
+		reactions, err := db.WaitingReactions(ctx, j.WorkItemID)
+		if err != nil {
+			return nil, err
+		}
 		view, err := load(ctx, db, j.WorkItemID, rules)
 		if err != nil {
 			return nil, err
@@ -53,6 +59,11 @@ func Write(gh GitHub, db *store.Store, rules *policy.Queue) jobs.Handler {
 		})
 		if err != nil {
 			return nil, err
+		}
+		if higher == 0 {
+			if err := react(ctx, gh, db, reactions); err != nil {
+				return nil, err
+			}
 		}
 		return func(tx pgx.Tx) error {
 			if higher > 0 {
@@ -68,6 +79,23 @@ func Write(gh GitHub, db *store.Store, rules *policy.Queue) jobs.Handler {
 			return nil
 		}, nil
 	}
+}
+
+// react puts the waiting reactions on the commands. Each one is noted at once, so a stop in the middle repeats at most
+// one, and GitHub ignores a second one that is the same.
+func react(ctx context.Context, gh GitHub, db *store.Store, list []store.WaitingReaction) error {
+	for _, r := range list {
+		err := gh.React(ctx, r.CommentID, string(r.Reaction))
+		var wait *github.Wait
+		if errors.As(err, &wait) || ctx.Err() != nil {
+			return err
+		}
+		// GitHub can refuse, for example because the command was deleted. The comment has the answer, so Pit gives up.
+		if err := db.Reacted(ctx, r.CommentID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Check asks for another look at a comment. If all is well, that look writes nothing and the work ends. A comment
