@@ -51,7 +51,7 @@ linked PR merged       -> refresh job -> active, and the superseded clauses reti
 - Pit drafts for each issue whose title or text is new or edited after the first scan. It does not draft for PRs. A closed issue or a ticked checkbox is not an edit.
 - While Pit works on a new text, the comment shows "Rechecking" and no code, so nobody approves an old text by mistake.
 - The AI gets the title and the text, and nothing else. It has no tools. Its answer must match a fixed form: clauses, questions, and which of actor, trigger, outcome, limits and example are present. Any other answer is dropped.
-- Pit repairs nothing by itself in a list that a person wrote. It accepts close headings, and for a probable mistake in the form it shows a corrected text to copy. Making clauses out of plain lines would be wrong for an introduction such as "Never do this:", because it changes what the next lines mean.
+- Pit repairs nothing by itself in a list that a person wrote. It accepts close headings, and for a probable mistake in the form it says how to repair it. Making clauses out of plain lines would be wrong for an introduction such as "Never do this:", because it changes what the next lines mean.
 - Pit never asks the AI how sure it is. Confidence counts the fields that are present and lists the missing ones (AC15). For clauses that a person wrote, confidence is "Unknown".
 - Without an answer, the comment says "not analysed" and why. It never says that the issue is fine (AC11).
 - An issue has at most 20 clauses of 300 characters, and at most 20,000 characters of text. Above that, the comment asks to split it.
