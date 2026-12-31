@@ -31,7 +31,7 @@ At the end, install the App with the button on the page. Choose **Only select re
 
 If the repository is private, Pit sends nothing to the AI unless you allow it on the page. Read [What goes to the AI](#what-goes-to-the-ai) first.
 
-If port 8099 is in use on your computer, run `PIT_SETUP_PORT=8100 ./setup`. If port 5432 is in use, for example by another Postgres, add the line `PIT_DB_PORT=5433` to `.env`. To change a setting later, edit `.env` or the files in `~/.pit`. The database keeps its first password, so a new one locks Pit out. To do all of this without the page, read [Set up by hand](docs/setup-by-hand.md).
+If port 8099 is in use on your computer, run `PIT_SETUP_PORT=8100 ./setup`. To change a setting later, edit `.env` or the files in `~/.pit`. The database keeps its first password, so a new one locks Pit out. To do all of this without the page, read [Set up by hand](docs/setup-by-hand.md).
 
 **3. Test your model and start.**
 
@@ -41,7 +41,7 @@ docker compose up -d
 docker compose logs -f pit
 ```
 
-The first command checks if your AI model finds clashes, see [Test your model](#test-your-model). Skip it without an AI. If all is well, the log says `engine started` and shows no `ERROR` in the next minute. Press Ctrl+C to stop watching. Pit continues to run. If there is an error, in the log or from Docker itself, it names what is wrong. Press Ctrl+C, correct it, run `docker compose up -d --force-recreate`, and look at the log again.
+The first command checks if your AI model finds clashes, see [Test your model](#test-your-model). Skip it without an AI. If all is well, the log says `connected to GitHub` within a minute and shows no `ERROR` after it. Press Ctrl+C to stop watching. Pit continues to run. If there is an error, in the log or from Docker itself, it names what is wrong. Press Ctrl+C, correct it, run `docker compose up -d --force-recreate`, and look at the log again.
 
 **4. Write down what already exists.** This step matters most. Pit only knows clauses that somebody approved, so on the first day it can find no clash. Open an issue for each important rule of your product, with a list like this:
 
@@ -146,7 +146,7 @@ An approver writes `/pit <command>` as the first words of a new comment. Pit ans
 
 You need Go 1.27 or newer, and Docker.
 
-First start Postgres. If you have no `.env` file yet, the first line writes one. Use only letters and digits in the password, because it becomes part of an address.
+First start Postgres. If you have no `.env` file yet, the first line writes one. Use only letters and digits in the password, because it becomes part of an address. If the file has the line `PIT_DB_PORT=0`, change it to a free port, for example 5432.
 
 ```
 echo "PIT_DB_PASSWORD=<any password>" > .env

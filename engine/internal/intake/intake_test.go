@@ -1,6 +1,7 @@
 package intake
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -408,6 +409,9 @@ func TestRunRepairsAndObeysWaits(t *testing.T) {
 	stop()
 	running.Wait()
 
+	// A request that stop() cut off can still reach the server later. So count on a new server.
+	p = start(t)
+	p.poll(true)
 	p.fake.Fault(func(w http.ResponseWriter, _ *http.Request) bool {
 		w.WriteHeader(http.StatusBadGateway) // Pit must wait 30 seconds after this.
 		return true
@@ -418,6 +422,45 @@ func TestRunRepairsAndObeysWaits(t *testing.T) {
 	p.poller.Run(ctx)
 	if n := len(p.fake.Requests()) - before; n != 1 {
 		t.Fatalf("Pit sent %d requests during an outage, want 1", n)
+	}
+}
+
+// A person who sets Pit up must see in the log when it reaches GitHub, also after an outage.
+func TestRunSaysOnceThatGitHubAnswers(t *testing.T) {
+	p := start(t)
+	var logs bytes.Buffer
+	p.poller.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	p.poller.Every, p.poller.FullEvery = time.Millisecond, time.Hour
+	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	defer stop()
+	polls := 0
+	p.fake.Before(func(r *http.Request) {
+		// Every poll asks for the heads once.
+		if strings.HasSuffix(r.URL.Path, "/pulls") {
+			if polls++; polls == 7 {
+				stop()
+			}
+		}
+	})
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if polls != 3 || !strings.HasSuffix(r.URL.Path, "/pulls") {
+			return false
+		}
+		w.WriteHeader(http.StatusNotFound) // An error without a wait.
+		return true
+	})
+	p.poller.Run(ctx)
+	if polls != 7 {
+		t.Fatalf("Pit polled %d times, want 7", polls)
+	}
+	var got []string
+	for line := range strings.Lines(logs.String()) {
+		_, text, _ := strings.Cut(line, "level=")
+		got = append(got, strings.Join(strings.Fields(text)[:3], " "))
+	}
+	want := []string{`INFO msg="connected to`, `ERROR msg="cannot poll`, `INFO msg="connected to`}
+	if !slices.Equal(got, want) {
+		t.Fatalf("logs = %q, want %q", got, want)
 	}
 }
 

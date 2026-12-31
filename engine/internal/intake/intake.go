@@ -48,6 +48,7 @@ type Poller struct {
 // Run polls until the context ends. It reads everything at the start and at each FullEvery, and only changes in between.
 func (p *Poller) Run(ctx context.Context) {
 	var lastFull time.Time
+	works := false
 	for ctx.Err() == nil {
 		full := lastFull.IsZero() || time.Since(lastFull) >= p.FullEvery
 		wait := p.Every
@@ -55,14 +56,21 @@ func (p *Poller) Run(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
+			works = false
 			p.Log.Error("cannot poll GitHub", "error", err)
 			var later interface{ RetryAfter() time.Duration }
 			if errors.As(err, &later) {
 				wait = max(wait, later.RetryAfter())
 			}
-		} else if full {
-			lastFull = time.Now()
-			p.retryFailed(ctx)
+		} else {
+			if !works { // Say it once, and again after an error.
+				works = true
+				p.Log.Info("connected to GitHub", "repository", p.Repo)
+			}
+			if full {
+				lastFull = time.Now()
+				p.retryFailed(ctx)
+			}
 		}
 		select {
 		case <-ctx.Done():

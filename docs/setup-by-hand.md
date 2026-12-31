@@ -30,7 +30,7 @@ At last, open **Install App** on the left, and install it on **Only select repos
 cp policy/example.json ~/.pit/policy.json
 ```
 
-Open `~/.pit/policy.json` and put your GitHub name into `approvers`. Then set your AI: its address, model and prices. The section [Policy file](../README.md#policy-file) explains each value. Without an AI, remove `"ai"` with everything in it, and the comma before it. Pit then accepts clauses that you write yourself, but it finds no clashes.
+Open `~/.pit/policy.json` and put your GitHub name into `approvers`. Then set your AI: its address, model and prices. The section [Policy file](../README.md#policy-file) explains each value. For a first try without an AI, remove `"ai"` with everything in it, and the comma before it. Pit then accepts clauses that you write yourself, but it finds no clashes.
 
 If the repository is private, Pit sends nothing to the AI until you set `private_repositories` to `true`. Read [What goes to the AI](../README.md#what-goes-to-the-ai) first.
 
@@ -43,6 +43,7 @@ cat > .env <<END
 PIT_DB_PASSWORD=$(openssl rand -hex 16)
 PIT_UID=$(id -u)
 PIT_CONFIG=$HOME/.pit
+PIT_DB_PORT=0
 PIT_APP_ID=<App ID>
 PIT_REPO=<owner/name of your repository>
 PIT_AI_KEY_FILE=/config/ai-key
@@ -50,7 +51,7 @@ END
 chmod 600 .env
 ```
 
-Leave out the last line of the settings if your AI needs no key, or if you use no AI. If port 5432 is in use on your computer, for example by another Postgres, add the line `PIT_DB_PORT=5433`. The path `/config` is your folder `~/.pit`, as Pit sees it.
+Leave out the last line of the settings if your AI needs no key, or if you use no AI. With `PIT_DB_PORT=0`, Docker chooses a free port for the database. The path `/config` is your folder `~/.pit`, as Pit sees it.
 
 Do this only once. To change a setting later, edit `.env`. The database keeps its first password, so a new one locks Pit out.
 
