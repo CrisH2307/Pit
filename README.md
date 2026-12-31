@@ -1,12 +1,31 @@
 # Pit
 
-Pit will check pull requests against approved requirements, warn early when two of them clash, and merge them safely through a queue. It is a GitHub App that you run on your own computer.
+Pit is a GitHub App that remembers the rules of your product. You write the rules in issues, a person approves them, and Pit shows on each pull request which approved rules it belongs to. With an AI, Pit also warns you when a new issue breaks a rule that you approved earlier. You run Pit on your own computer.
 
-**Status: early development.** The first version warns you when a new issue clashes with a requirement that you approved earlier. Pit does not block or merge anything until you turn on its merge queue, which is new and has not been used in a real project yet. The plan is in [`SPEC.md`](SPEC.md).
+This is Pit's comment on an issue with two approved rules:
+
+> **Pit: ACTIVE** requirement #1
+>
+> ```
+> #1.1  Invoices stay readable for 7 years after their creation.
+> #1.2  A sent invoice cannot be changed.
+> ```
+>
+> These clauses count now. An edit of this issue does not change them. To change one, open a new issue with a line like `Supersedes: #1.1`.
+
+**What works in this version**
+
+| Part | State |
+|---|---|
+| Rules with an approval, and their links to pull requests | Works. It needs no AI |
+| Warnings about clashes between rules | **Experimental.** It needs an AI that you choose. The free models that we tried did not pass [our test](#test-your-model) reliably, so expect missed clashes and false warnings |
+| Merge queue | Off until you [turn it on](docs/merge-queue.md). It is new and has not been used in a real project yet |
+
+Pit does not block or merge anything until you turn on its merge queue. The plan is in [`SPEC.md`](SPEC.md).
 
 ## Set up
 
-You need Docker with Compose, Git, and a GitHub repository in your account or in an organization that you own. With Docker Desktop, open it first, because Docker works only while it runs. The commands are for macOS and Linux. On Windows, run them in WSL. It takes about 20 minutes.
+You need Docker with Compose, Git, and a GitHub repository in your account or in an organization that you own. With Docker Desktop, open it first, because Docker works only while it runs. The commands are for macOS and Linux. On Windows, run them in WSL. It takes about 20 minutes. You need no AI for these steps.
 
 **1. Get Pit.**
 
@@ -21,29 +40,24 @@ cd Pit
 ./setup
 ```
 
-This builds Pit, which takes about 5 minutes the first time, and shows an address. Open it in your browser. The page asks for your repository, for the people who may approve, and for your AI, if you want to use one. The section [Policy file](#policy-file) explains the values of the AI. Without an AI, Pit accepts clauses that you write yourself, but it finds no clashes.
+This builds Pit, which takes about 5 minutes the first time, and shows an address. Open it in your browser. The page asks for your repository and for the people who may approve. Leave **Use an AI** without a tick for now. You can [add an AI](#add-an-ai) later.
 
 Then one click brings you to GitHub, which asks you to create an App. Pit writes its comments as this App. It gets the permission to read and write issues, pull requests and checks, and cannot change code. Pit stores its private key in `~/.pit` and the other settings in `.env`. Never put them into a repository.
 
-The merge queue needs more, see [its guide](docs/merge-queue.md).
-
 At the end, install the App with the button on the page. Choose **Only select repositories** and one repository. Begin with one where mistakes do not matter.
-
-If the repository is private, Pit sends nothing to the AI unless you allow it on the page. Read [What goes to the AI](#what-goes-to-the-ai) first.
 
 If port 8099 is in use on your computer, run `PIT_SETUP_PORT=8100 ./setup`. To change a setting later, edit `.env` or the files in `~/.pit`. The database keeps its first password, so a new one locks Pit out. To do all of this without the page, read [Set up by hand](docs/setup-by-hand.md).
 
-**3. Test your model and start.**
+**3. Start Pit.**
 
 ```sh
-docker compose run --rm --no-deps --entrypoint /modeltest pit
 docker compose up -d
 docker compose logs -f pit
 ```
 
-The first command checks if your AI model finds clashes, see [Test your model](#test-your-model). Skip it without an AI. If all is well, the log says `connected to GitHub` within a minute and shows no `ERROR` after it. Press Ctrl+C to stop watching. Pit continues to run. If there is an error, in the log or from Docker itself, it names what is wrong. Press Ctrl+C, correct it, run `docker compose up -d --force-recreate`, and look at the log again.
+If all is well, the log says `connected to GitHub` within a minute and shows no `ERROR` after it. Press Ctrl+C to stop watching. Pit continues to run. If there is an error, in the log or from Docker itself, it names what is wrong. Press Ctrl+C, correct it, run `docker compose up -d --force-recreate`, and look at the log again.
 
-**4. Write down what already exists.** This step matters most. Pit only knows clauses that somebody approved, so on the first day it can find no clash. Open an issue for each important rule of your product, with a list like this:
+**4. Write down what already exists.** Pit only knows rules that somebody approved. Open an issue in your repository with a list like this:
 
 ```
 ## Requirements
@@ -52,17 +66,44 @@ The first command checks if your AI model finds clashes, see [Test your model](#
 - A sent invoice cannot be changed.
 ```
 
-Pit answers in about a minute with a comment that shows two commands. Copy the one with `baseline`, because these rules already work today, for example `/pit approve k7mq2x4d baseline`, and write it as a new comment. The clauses count from then on. Five to ten rules are a good start: what must never be lost, who may see what, and what other people rely on.
+Pit answers in about a minute with a comment that shows two commands. Copy the one with `baseline`, because these rules already work today, for example `/pit approve k7mq2x4d baseline`, and write it as a new comment. Pit puts a 👍 on your command and changes its first comment to **ACTIVE**. The rules count from then on. Five to ten rules are a good start: what must never be lost, who may see what, and what other people rely on.
 
-If you have an AI, it can propose the first rules. Open an issue, for example "Our rules", and write `/pit baseline` as a comment. Pit reads the README and the closed issues of approvers, and its comment shows up to 20 rules with the sentence that each one comes from. Copy the good ones with the heading into the text of the issue, change them if needed, and approve them as above. The AI can be wrong, so read each rule. See [What goes to the AI](#what-goes-to-the-ai) first.
+**5. Try a pull request.** Open a pull request with any small change. Write this line into its description, with the number of your issue:
 
-**5. Try it.** This step needs an AI. Open an issue that breaks one of the rules, for example "Users can delete their account and all data". Pit's comment should show a warning with both sentences.
+```
+Requirement: #1
+```
 
-**Later**
+After about a minute, Pit's comment on the pull request shows the linked requirement as active. The [box with the checks](#the-line-in-the-checks-box) shows it too.
 
-- Stop: `docker compose down`. The data stays. With `-v`, Docker also deletes the database with all approvals. If you start again after that, Pit also replaces its old comments, and reads an old issue only after somebody edits it or opens it again.
-- New version: `git pull`, then `docker compose up -d --build`.
-- After a change in `~/.pit`: `docker compose restart pit`. After a change in `.env`: `docker compose up -d`.
+If you get stuck, [open an issue](https://github.com/CrisH2307/Pit/issues) with the step and the end of the log. Remove private text from it first.
+
+### Add an AI
+
+With an AI, Pit can turn the text of an issue into rules, propose the first rules for your product, and warn about clashes. Read [What goes to the AI](#what-goes-to-the-ai) first. If the repository is private, Pit sends nothing unless you allow it.
+
+You need the address of an OpenAI-compatible server, the name of a model, and usually a key.
+
+1. Open `~/.pit/policy.json`. Add the part `"ai"` from [`policy/example.json`](policy/example.json) below your approvers, and write in your address, model and prices. The section [Policy file](#policy-file) explains the values.
+2. If your server needs a key, put only the key into the file `~/.pit/ai-key`. Run `chmod 600 ~/.pit/ai-key`, and add the line `PIT_AI_KEY_FILE=/config/ai-key` to `.env`.
+3. [Test your model](#test-your-model):
+
+   ```sh
+   docker compose run --rm --no-deps --entrypoint /modeltest pit
+   ```
+
+4. Start Pit again with `docker compose up -d --force-recreate pit`.
+
+To try it, open an issue that breaks one of your rules, for example "Users can delete their account and all data". Pit's comment should show a warning with both sentences.
+
+The AI can also propose the first rules. Open an issue, for example "Our rules", and write `/pit baseline` as a comment. Pit reads the README and the closed issues of approvers, and its comment shows up to 20 rules with the sentence that each one comes from. Copy the good ones with the heading into the text of the issue, change them if needed, and approve them as in step 4. The AI can be wrong, so read each rule.
+
+### Stop, update and remove
+
+- **Stop:** `docker compose down`. The data stays. With `-v`, Docker also deletes the database with all approvals. If you start again after that, Pit also replaces its old comments, and reads an old issue only after somebody edits it or opens it again.
+- **Update:** `git pull`, then `docker compose up -d --build`.
+- **After a change** in `~/.pit`: `docker compose restart pit`. After a change in `.env`: `docker compose up -d`.
+- **Remove:** `docker compose down -v --rmi local` deletes the database with all approvals and the program. Then open [github.com/settings/apps](https://github.com/settings/apps), click **Edit** next to your App, open **Advanced**, and delete the App. If it belongs to an organization, find it in the settings of the organization. At last, delete the folders `Pit` and `~/.pit`. The comments of Pit stay in your repository.
 
 ## How it works
 
