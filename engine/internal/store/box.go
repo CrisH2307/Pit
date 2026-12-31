@@ -6,11 +6,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// openWithHead selects the open pull requests of the same repository whose newest commit is $2.
+// openWithHead selects the open pull requests of the same repository whose newest commit is $2. Pit leaves those
+// without a comment job alone, because they are older than its first scan.
 const openWithHead = `
 	SELECT w.id FROM work_items w
 	CROSS JOIN LATERAL (SELECT is_pr, state, head_sha FROM snapshots WHERE work_item_id = w.id ORDER BY seq DESC LIMIT 1) s
 	WHERE w.repo_id = (SELECT repo_id FROM work_items WHERE id = $1) AND is_pr AND state = 'open' AND head_sha = $2 AND $2 <> ''
+		AND EXISTS (SELECT FROM jobs WHERE work_item_id = w.id AND kind = 'comment')
 	ORDER BY w.number`
 
 // FirstWithHead reports if a pull request is the one whose line its newest commit shows. A line belongs to a commit, so

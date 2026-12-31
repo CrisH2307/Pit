@@ -13,9 +13,13 @@ import (
 	"github.com/CrisH2307/Pit/engine/internal/github/githubtest"
 )
 
-// startBox runs Pit with the line in the checks box, and returns its log.
-func startBox(t *testing.T) (*pit, *bytes.Buffer) {
+// startBox runs Pit with the line in the checks box, and returns its log. The titles are of pull requests that are older
+// than the first scan.
+func startBox(t *testing.T, old ...string) (*pit, *bytes.Buffer) {
 	p := start(t, githubtest.New(t))
+	for _, title := range old {
+		p.fake.Open(title, true)
+	}
 	gh, err := github.New(p.fake.URL, githubtest.AppID, githubtest.Key(), githubtest.Repo)
 	if err != nil {
 		t.Fatal(err)
@@ -208,5 +212,21 @@ func TestLineIsNotWrittenWithoutTheLease(t *testing.T) {
 	}
 	if n := p.lineWrites(); n != 0 {
 		t.Fatalf("%d writes without a lease", n)
+	}
+}
+
+// Pit leaves pull requests alone that are older than its first scan, until they change.
+func TestOldPullRequestWithTheSameCommit(t *testing.T) {
+	p, _ := startBox(t, "old")
+	sha := p.head(1)
+	pr := p.fake.Open("new", true)
+	p.fake.Edit(pr, func(it *domain.Item) { it.HeadSHA, it.Body = sha, "Requirement: #9" })
+	p.poll()
+	p.work(true)
+	if n := len(p.mine(1)); n != 0 {
+		t.Fatalf("%d comments on the old pull request, want none", n)
+	}
+	if got := p.line(pr); got.Title != "Requirement #9: not found" {
+		t.Fatalf("line %+v, want the one of the new pull request", got)
 	}
 }
