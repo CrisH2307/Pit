@@ -233,6 +233,17 @@ func (s *Server) Comments(number int) (list []Comment) {
 	return list
 }
 
+// Reaction returns the reactions on the newest command on an item.
+func (s *Server) Reaction(number int) string {
+	list := s.Comments(number)
+	for _, c := range slices.Backward(list) {
+		if strings.HasPrefix(c.Body, "/pit") {
+			return strings.Join(c.Reactions, " ")
+		}
+	}
+	return "no command"
+}
+
 // Items returns the current content of everything, ordered by number.
 func (s *Server) Items() (list []domain.Item) {
 	s.mu.Lock()

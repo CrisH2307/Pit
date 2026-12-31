@@ -184,6 +184,13 @@ func (p *pit) text(n int) string {
 	return ""
 }
 
+func (p *pit) reacted(n int, want string) {
+	p.Helper()
+	if got := p.fake.Reaction(n); got != want {
+		p.Fatalf("the newest command on %d has the reaction %q, want %q", n, got, want)
+	}
+}
+
 func (p *pit) shows(n int, parts ...string) {
 	p.Helper()
 	for _, part := range parts {
@@ -239,19 +246,24 @@ func TestQueueAndHold(t *testing.T) {
 	code := p.code(pr, "queue")
 	p.say(pr, "/pit queue "+strings.ToUpper(code))
 	p.shows(pr, in, "Last command: Queued the commit `")
+	p.reacted(pr, "+1")
 	p.hides(pr, code)
 	p.say(pr, "/pit queue "+code)
 	p.shows(pr, "Last command: This pull request is in the queue already.")
+	p.reacted(pr, "+1")
 	p.say(pr, "/pit hold")
 	p.shows(pr, in, "Nothing was done.")
+	p.reacted(pr, "confused")
 	p.say(pr, "/pit hold we wait for the release")
 	p.shows(pr, "Took this pull request out of the queue.", "/pit queue "+code)
+	p.reacted(pr, "+1")
 	p.hides(pr, in, out)
 	if got := p.one(`SELECT actor || ' ' || result || ' ' || ended_by || ' ' || ended_reason FROM queue_entries`); got != "boss held boss we wait for the release" {
 		t.Fatalf("entry = %q", got)
 	}
 	p.say(pr, "/pit hold again")
 	p.shows(pr, "This pull request is not in the queue.")
+	p.reacted(pr, "confused")
 	p.say(pr, "/pit queue "+code)
 	p.shows(pr, in)
 }
@@ -264,6 +276,7 @@ func TestTheCodeIsForOneCommit(t *testing.T) {
 	p.fake.Push(pr)
 	p.say(pr, "/pit queue "+old)
 	p.shows(pr, "Last command: Nothing was queued")
+	p.reacted(pr, "confused")
 	p.hides(pr, in, old)
 	p.say(pr, "/pit queue")
 	p.shows(pr, "Last command: Nothing was queued. Copy the command")
@@ -376,10 +389,12 @@ func TestAC11_MissingComparisonNeedsAnAck(t *testing.T) {
 	code := p.code(pr, "ack")
 	p.say(pr, "/pit queue "+code)
 	p.shows(pr, "Nothing was queued, because an approver must accept the list")
+	p.reacted(pr, "confused")
 	p.say(pr, "/pit ack "+code)
 	p.shows(pr, "Nothing was queued.")
 	p.say(pr, "/pit ack "+code+" they have nothing in common")
 	p.shows(pr, in)
+	p.reacted(pr, "+1")
 	if got := p.one(`SELECT reason FROM queue_entries`); got != "they have nothing in common" {
 		t.Fatalf("reason = %q", got)
 	}

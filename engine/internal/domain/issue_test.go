@@ -30,7 +30,7 @@ func TestOwnClausesFromGitHub(t *testing.T) {
 		"code: ttl=5 <b>",
 		"[image: alt text]",
 	}
-	if got, _ := OwnClauses(githubHTML(t, "issue.html")); !slices.Equal(got, want) {
+	if got := OwnClauses(githubHTML(t, "issue.html")); !slices.Equal(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 }
@@ -94,7 +94,7 @@ func TestOwnClauses(t *testing.T) {
 		"hidden parts":    {"<h2>Requirements</h2><ul><li>on\u200be<svg><title>no</title></svg><span hidden=\"\">no <b>no</b></span><!-- no --> more</li></ul>", []string{"one more"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got, _ := OwnClauses(tc.html); !slices.Equal(got, tc.want) {
+			if got := OwnClauses(tc.html); !slices.Equal(got, tc.want) {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
@@ -104,8 +104,8 @@ func TestOwnClauses(t *testing.T) {
 func TestFootnotesPicturesAndDiagramsFromGitHub(t *testing.T) {
 	html := githubHTML(t, "more.html")
 	want := []string{"at most 10^(6) rows, x_(1), 5 per user^([1])", "[image: a < b] and link", "Ctrl [image: :octocat:] <p>"}
-	if got, more := OwnClauses(html); !slices.Equal(got, want) || !more {
-		t.Fatalf("got %q, %v", got, more)
+	if got := ReadList(html); !slices.Equal(got.Clauses, want) || !got.More {
+		t.Fatalf("got %+v", got)
 	}
 	again := strings.ReplaceAll(html, "64291f16d32bb8a545d11fa2c161ae53", "0") // GitHub makes these numbers new each time.
 	again = strings.ReplaceAll(again, "ca40eab5-98a5-45cc-bebf-74203d02581b", "1")
@@ -140,7 +140,7 @@ func TestMoreTextBelowTheHeading(t *testing.T) {
 		`<h2>Requirements</h2><ul><li>one</li></ul><section data-footnotes=""><ol><li>a note</li></ol></section>`:    false,
 		`<h2>Requirements</h2><ul><li>one<p>b<a data-footnote-ref="" href="#1">1</a></p></li></ul>`:                  true,
 	} {
-		if _, got := OwnClauses(html); got != want {
+		if got := ReadList(html).More; got != want {
 			t.Errorf("%s: got %v", html, got)
 		}
 	}

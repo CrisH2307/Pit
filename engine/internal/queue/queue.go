@@ -218,7 +218,7 @@ func enter(q *policy.Queue, accept bool) command.Func {
 		case s == nil || s.Item.Head != c.Now.Head || s.Item.Body != c.Now.Body && !slices.Equal(domain.Links(s.Item.HTML), domain.Links(c.Now.HTML)):
 			return "Nothing was queued, because the pull request changed a moment ago. Look at it again when this comment shows the new commit.", false, nil
 		case s.entry != 0:
-			return "This pull request is in the queue already.", false, nil
+			return "This pull request is in the queue already.", true, nil
 		case len(s.Missing) > 0:
 			return "Nothing was queued, because something is missing. See the list in this comment.", false, nil
 		case len(s.Waiting) > 0:
@@ -292,7 +292,7 @@ func resume(ctx context.Context, tx pgx.Tx, c command.Call) (string, bool, error
 	case err != nil:
 		return "", false, err
 	case !paused:
-		return "The queue is not paused.", false, nil
+		return "The queue is not paused.", true, nil
 	}
 	return "The queue goes on.", true, nil
 }

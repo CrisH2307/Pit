@@ -70,8 +70,8 @@ The engine copies the issues and pull requests into its database and looks for c
 
 **Drafts.** Pit reads each issue that is new, edited or opened again after the first start, and shows its requirements as numbered clauses (`#12.1`, `#12.2`), with questions about what is missing. Nothing in a draft counts before an approver accepts it. There are two ways to get a draft:
 
-- You write the clauses yourself, as a list below a heading `Requirements` in the issue. The draft needs no AI. The list ends at the next text that is not part of it. If there is other text below the heading, the comment says so. At most 20 clauses with 300 characters each.
-- Otherwise the AI of your policy file reads the issue. Without an AI, the comment says so.
+- You write the clauses yourself, as a list below a heading `Requirements` in the issue. `Acceptance Criteria` works too, if there is no other heading `Requirements`. The draft needs no AI. The list ends at the next text that is not part of it. If there is other text below the heading, the comment says so. At most 20 clauses with 300 characters each.
+- Otherwise the AI of your policy file reads the issue. Without an AI, the comment says how to write the list. If Pit sees a mistake in the form of the text, it names the mistake.
 
 **Approval.** One issue describes one change. The way of its clauses:
 
@@ -138,7 +138,7 @@ One question to the AI has up to 50 old clauses. To measure whether your model f
 
 ### Commands
 
-An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes, and puts a reaction on your command: 👍 if it worked, or 😕 if not. The last line of Pit's comment then says why. `approve`, `retire`, `dismiss` and `baseline` always work. [The guide of the queue](docs/merge-queue.md#commands) lists the commands for merging. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
+An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes, and puts a reaction on your command: 👍 if it worked, or 😕 if you have to correct something. The last line of Pit's comment has the answer to your newest command. `approve`, `retire`, `dismiss` and `baseline` always work. [The guide of the queue](docs/merge-queue.md#commands) lists the commands for merging. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 
 **Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. A merge into another branch activates no clause.
 

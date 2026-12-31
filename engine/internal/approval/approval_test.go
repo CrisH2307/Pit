@@ -137,6 +137,13 @@ func (p *pit) text(n int) string {
 	return ""
 }
 
+func (p *pit) reacted(n int, want string) {
+	p.Helper()
+	if got := p.fake.Reaction(n); got != want {
+		p.Fatalf("the newest command on %d has the reaction %q, want %q", n, got, want)
+	}
+}
+
 func (p *pit) shows(n int, parts ...string) {
 	p.Helper()
 	text := p.text(n)
@@ -191,6 +198,7 @@ func TestAC30_MergeActivatesOnlyApprovedClauses(t *testing.T) {
 	p.shows(pr, "Requirement #1: a draft", "Requirement #2: a draft")
 	p.approve(one, "")
 	p.shows(one, "APPROVED", "Last command: Approved the draft")
+	p.reacted(one, "+1")
 	p.shows(pr, "Requirement #1: approved")
 	p.mustHave("")
 	p.merge(pr, main)
@@ -321,6 +329,7 @@ func TestAC33_BaselineNeedsNoPullRequest(t *testing.T) {
 	p.mustHave("1.1 a")
 	p.say(n, boss, "/pit approve aaaaaaaa")
 	p.shows(n, "were already active")
+	p.reacted(n, "confused")
 	p.mustHave("1.1 a")
 }
 
@@ -394,6 +403,7 @@ func TestRetire(t *testing.T) {
 	}
 	other := p.issue("", "c")
 	p.say(other, boss, "/pit retire #1.1 not needed any more")
+	p.reacted(other, "+1")
 	p.shows(other, "Clause #1.1 is retired")
 	p.shows(n, "ACTIVE", "#1.1  RETIRED: a")
 	p.mustHave("1.2 b")
@@ -402,6 +412,7 @@ func TestRetire(t *testing.T) {
 		t.Fatalf("reason %q, %v", reason, err)
 	}
 	p.say(other, boss, "/pit retire #1.1 again")
+	p.reacted(other, "confused")
 	p.shows(other, "not an active clause")
 	p.say(other, boss, "/pit retire #1.2 old")
 	p.shows(n, "RETIRED** requirement #1", "No clause counts")

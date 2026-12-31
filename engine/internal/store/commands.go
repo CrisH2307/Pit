@@ -91,11 +91,13 @@ type WaitingReaction struct {
 	Reaction  Reaction
 }
 
-// WaitingReactions returns what Pit still has to put on the commands of an item, oldest first.
+// WaitingReactions returns what Pit still has to put on the commands of an item, oldest first. After 10 minutes Pit
+// gives up. Otherwise a long outage of the reactions alone would use up the writes that the comments need.
 func (s *Store) WaitingReactions(ctx context.Context, workItemID int64) ([]WaitingReaction, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT comment_id, reaction FROM commands
-		WHERE work_item_id = $1 AND reaction IS NOT NULL ORDER BY comment_id`, workItemID)
+		WHERE work_item_id = $1 AND reaction IS NOT NULL AND ran_at > now() - interval '10 minutes'
+		ORDER BY comment_id`, workItemID)
 	if err != nil {
 		return nil, err
 	}
