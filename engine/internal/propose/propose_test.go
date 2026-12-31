@@ -197,6 +197,9 @@ func TestProposedRulesBecomeClausesOnlyByAnApproval(t *testing.T) {
 	p.say(n, boss, "/pit baseline")
 	text := p.shows(n, "**Proposed rules.**", "## Requirements\n\n1. Invoices are kept for 7 years.\n", "1. README: "+years,
 		"Pit read: `README`.", "Last command: Pit looks for rules")
+	if got := p.fake.Reaction(n); got != "+1" {
+		t.Fatalf("reaction = %q", got)
+	}
 	if strings.Contains(text, "delete an invoice") {
 		t.Fatalf("a rule without a correct quote is shown:\n%s", text)
 	}

@@ -202,6 +202,13 @@ func (p *pit) text(n int) string {
 	return ""
 }
 
+func (p *pit) reacted(n int, want string) {
+	p.Helper()
+	if got := p.fake.Reaction(n); got != want {
+		p.Fatalf("the newest command on %d has the reaction %q, want %q", n, got, want)
+	}
+}
+
 func (p *pit) shows(n int, parts ...string) {
 	p.Helper()
 	for _, part := range parts {
@@ -820,6 +827,7 @@ func TestAC26_OnlyAnApproverCanDismiss(t *testing.T) {
 	for _, wrong := range []string{"", "W1", "1 no", "W no", "W-1 no", "W99999999999 no", "W2 no", "#1.1 no", "W1 " + strings.Repeat("x", 501)} {
 		p.say(two, "/pit dismiss "+wrong)
 		p.shows(two, warn, "Last command: Nothing was dismissed")
+		p.reacted(two, "confused")
 	}
 	var refused int
 	if err := p.sql.QueryRow(t.Context(), `SELECT count(*) FROM commands WHERE answer LIKE 'Nothing was dismissed%'`).Scan(&refused); err != nil || refused != 9 {
@@ -835,6 +843,7 @@ func TestAC28_DismissActsOnce(t *testing.T) {
 	p.approve(two, "")
 	p.say(two, "/pit dismiss w1 Invoices are not part of the account")
 	p.shows(two, "Dismissed by an approver: W1.", "Last command: Warning W1 is dismissed.")
+	p.reacted(two, "+1")
 	p.hides(two, "Warning W1:")
 	p.shows(one, "Dismissed by an approver: W1.")
 	p.hides(one, "Warning W1:")
