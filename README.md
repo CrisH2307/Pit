@@ -132,7 +132,7 @@ One question to the AI has up to 50 old clauses. To measure whether your model f
 
 ### Commands
 
-An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes, and puts a reaction on your command: 👍 if it worked, or 😕 if not. The last line of Pit's comment then says why. `approve`, `retire`, `dismiss` and `baseline` always work. [The guide of the queue](docs/merge-queue.md#commands) lists the commands for merging. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
+An approver writes `/pit <command>` as the first words of a new comment. Pit answers in its own comment, usually within two minutes, and puts a reaction on your command: 👍 if it worked, or 😕 if you have to correct something. The last line of Pit's comment has the answer to your newest command. `approve`, `retire`, `dismiss` and `baseline` always work. [The guide of the queue](docs/merge-queue.md#commands) lists the commands for merging. Pit ignores commands from other people and commands from before its first start. A command in an edited comment does not run, and Pit tells you to write a new one.
 
 **Target branch.** This is the branch that your pull requests go into. Set `PIT_TARGET_BRANCH` if it is not the default branch of the repository. A merge into another branch activates no clause.
 

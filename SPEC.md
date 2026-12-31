@@ -327,7 +327,7 @@ Evidence tables are append-only. Current state is a pointer to evidence.
 | `notifications` | event ID, channel, state, attempts, sent time |
 | `candidates` | queue entry, base SHA, head SHA, required workflows, names of both branches, merge SHA, times of the start and the pass, result, reason, run that decided, if the branches are gone, target branch, time of the land intent, number of tries. For batches later: members and their order |
 | `pauses` | reason, commit of `main`, failed run, times, who ended it |
-| `commands` | comment ID (unique), text as first read, actor, if it was edited, result |
+| `commands` | comment ID (unique), text as first read, actor, if it was edited, result, the reaction that Pit still has to add |
 | `decisions` | actor, action, reason, evidence IDs, time |
 | `handovers` | target, revision, body, delivery state. Pit's comments have no table: each run reads the real ones from GitHub |
 
@@ -357,7 +357,7 @@ Also publish a check run on the head SHA.
 
 The code is random and stands for exactly one commit, base branch, set of requirement revisions and list. Without a code, an author could push a commit between the look of the approver and the command. If one of these changes or a warning opens, the PR leaves the queue. A shorter list or a comparison that is still running does not take it out, but Pit does not land it before the comparison ends.
 
-Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`, `baseline`. Only approvers may use them, and the policy file lists the approvers. Check this when the command runs, not when it arrives. Store the comment ID, so one comment never acts twice. A program that uses an approver's own GitHub account cannot be told apart from that person. `ack` and `dismiss` need a reason and expire when inputs change. A comment that was already edited when Pit first reads it does not run, because other people can edit it too. GitHub gives times in whole seconds, so Pit cannot see an edit in the same second. An approver is told to write a new one. When the answer is in the comment, Pit puts a reaction on the command: thumbs up if it worked, and a confused face if the approver has to correct something. Pit does not answer people who are not approvers, and does not react to them.
+Commands: `approve`, `queue`, `hold`, `resume`, `ack`, `confirm`, `dismiss`, `retire`, `baseline`. Only approvers may use them, and the policy file lists the approvers. Check this when the command runs, not when it arrives. Store the comment ID, so one comment never acts twice. A program that uses an approver's own GitHub account cannot be told apart from that person. `ack` and `dismiss` need a reason and expire when inputs change. A comment that was already edited when Pit first reads it does not run, because other people can edit it too. GitHub gives times in whole seconds, so Pit cannot see an edit in the same second. An approver is told to write a new one. When the answer is in the comment, Pit puts a reaction on the command: thumbs up if it worked, and a confused face if the approver has to correct something. The comment shows the answer to the newest command only. If GitHub refuses a reaction or cannot take it for 10 minutes, Pit gives up. Pit does not answer people who are not approvers, and does not react to them.
 
 ### 8.1 Slack notifications
 
