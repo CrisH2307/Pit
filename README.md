@@ -2,7 +2,7 @@
 
 [![Pit: never forget what you agreed on](docs/preview.jpg)](https://get-pit.github.io)
 
-AI tools write code fast, and agreements get lost just as fast. Pit keeps the rules that your team approved and shows them on your pull requests, so everyone keeps building toward the same thing.
+AI tools write code fast, and agreements get lost just as fast. Pit is a GitHub App that keeps the rules your team approved and shows them on your pull requests.
 
 **[See Pit in action](https://get-pit.github.io)** · **[Set it up](#set-up)** · **[Read the guide](docs/guide.md)**
 
