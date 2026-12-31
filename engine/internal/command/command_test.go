@@ -152,10 +152,14 @@ func (p *pit) answer(number int) string {
 func (p *pit) mustHaveReactions(number int, id int64, want ...string) {
 	p.Helper()
 	for _, c := range p.fake.Comments(number) {
-		if c.ID == id && !slices.Equal(c.Reactions, want) {
-			p.Errorf("%q has the reactions %q, want %q", c.Body, c.Reactions, want)
+		if c.ID == id {
+			if !slices.Equal(c.Reactions, want) {
+				p.Errorf("%q has the reactions %q, want %q", c.Body, c.Reactions, want)
+			}
+			return
 		}
 	}
+	p.Errorf("no comment %d on %d", id, number)
 }
 
 // open starts Pit and then opens an issue that Pit knows.
@@ -313,6 +317,7 @@ func TestEditedCommandDoesNotRun(t *testing.T) {
 	if got := p.answer(n); !strings.Contains(got, "was edited") {
 		t.Fatalf("answer = %q", got)
 	}
+	p.mustHaveReactions(n, id, "confused")
 
 	// An edit after Pit has read the command changes nothing.
 	id = p.fake.AddComment(n, "Boss", "/pit note mine")
@@ -422,6 +427,44 @@ func TestReactionWaitsForGitHub(t *testing.T) {
 		t.Fatalf("%d tries, want 3", tries)
 	}
 	p.mustHaveNotes("one", "two")
+}
+
+// Pit's own comment has a higher revision, because this database is new. The reaction waits for the repaired comment.
+func TestReactionWaitsForTheHigherRevision(t *testing.T) {
+	p := start(t)
+	n := p.open()
+	for _, c := range p.fake.Comments(n) {
+		p.fake.EditComment(c.ID, "<!-- pit item=1 revision=9 -->\nfrom another database")
+	}
+	id := p.fake.AddComment(n, "Boss", "/pit note x")
+	p.fake.Before(func(r *http.Request) {
+		if reacts(r) && p.answer(n) != "Last command: Noted." {
+			t.Error("the reaction came before the answer")
+		}
+	})
+	p.see()
+	p.mustHaveReactions(n, id, "+1")
+}
+
+func TestReactionIsGivenUpAfterALongOutage(t *testing.T) {
+	p := start(t)
+	n := p.open()
+	p.fake.AddComment(n, "Boss", "/pit note x")
+	tries := 0
+	p.fake.Fault(func(w http.ResponseWriter, r *http.Request) bool {
+		if !reacts(r) {
+			return false
+		}
+		if tries++; tries == 5 {
+			p.exec(`UPDATE commands SET ran_at = ran_at - interval '11 minutes'`)
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		return true
+	})
+	p.see()
+	if got := p.answer(n); tries != 5 || got != "Last command: Noted." {
+		t.Fatalf("%d tries, answer %q", tries, got)
+	}
 }
 
 // A reaction that GitHub refuses must not stop Pit's comment.
