@@ -92,6 +92,7 @@ type Server struct {
 	bot      string // the name that new comments of the App get
 	delay    int    // how many lists do not show the newest comment yet
 	seen     []string
+	checks   []CheckRun // oldest first
 }
 
 // New starts a server. Its clock is far ahead of the local one.
@@ -403,6 +404,7 @@ func (s *Server) Do(w http.ResponseWriter, r *http.Request) {
 		answer(w, 404, map[string]any{"message": "Not Found"})
 	}))
 	s.handleGit(mux)
+	s.handleChecks(mux)
 	mux.ServeHTTP(w, r)
 }
 
