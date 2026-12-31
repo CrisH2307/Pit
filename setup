@@ -24,6 +24,11 @@ if ! docker compose version >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; th
     echo "Pit needs Docker with Compose, and it must be running. With Docker Desktop, open it first." >&2
     exit 1
 fi
+# Docker would notice this only after the long build.
+if [ ! -e "$config/setup.env" ] && command -v nc >/dev/null 2>&1 && nc -z 127.0.0.1 "$port" >/dev/null 2>&1; then
+    echo "Another program uses port $port. Choose another one, for example: PIT_SETUP_PORT=8100 ./setup" >&2
+    exit 1
+fi
 
 umask 077
 mkdir -p "$config"
@@ -45,6 +50,7 @@ password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
     echo "PIT_DB_PASSWORD=$password"
     echo "PIT_UID=$(id -u)"
     echo "PIT_CONFIG=$config"
+    echo "PIT_DB_PORT=0" # Docker chooses a free port, because another Postgres often has 5432.
     cat "$config/setup.env"
 } >.env.new
 mv .env.new .env
