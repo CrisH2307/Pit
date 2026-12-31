@@ -247,7 +247,7 @@ func (f form) owner() string {
 
 // manifest tells GitHub which App to create.
 func (f form) manifest(back string) map[string]any {
-	permissions := map[string]string{"issues": "write", "pull_requests": "write"}
+	permissions := map[string]string{"checks": "write", "issues": "write", "pull_requests": "write"}
 	if f.Readme {
 		permissions["contents"] = "read"
 	}
