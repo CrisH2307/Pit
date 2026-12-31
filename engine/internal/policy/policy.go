@@ -4,6 +4,7 @@ package policy
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -66,12 +67,33 @@ func Parse(data []byte) (*Policy, error) {
 	// Version 2 of the package also refuses a name that appears twice, wrong upper or lower case, and more text
 	// after the end.
 	if err := json.Unmarshal(data, &p, json.RejectUnknownMembers(true)); err != nil {
-		return nil, err
+		return nil, place(data, err)
 	}
 	if err := p.check(); err != nil {
 		return nil, err
 	}
 	return &p, nil
+}
+
+// place adds the line of a mistake, because people edit this file by hand.
+func place(data []byte, err error) error {
+	var offset int64
+	var form *jsontext.SyntacticError
+	var meaning *json.SemanticError
+	switch {
+	case errors.As(err, &form):
+		offset = form.ByteOffset
+	case errors.As(err, &meaning):
+		offset = meaning.ByteOffset
+	default:
+		return err
+	}
+	data = bytes.TrimRight(data, " \t\r\n") // If the end is missing, the last line with text is the place.
+	line := 1 + bytes.Count(data[:min(offset, int64(len(data)))], []byte("\n"))
+	if form == nil || errors.Is(err, jsontext.ErrDuplicateName) || line == 1 {
+		return fmt.Errorf("look at line %d: %w", line, err)
+	}
+	return fmt.Errorf("look at line %d and at the end of the line before it: %w", line, err) // A comma can be missing there.
 }
 
 // IsApprover reports whether a person may use commands. GitHub names ignore upper and lower case.

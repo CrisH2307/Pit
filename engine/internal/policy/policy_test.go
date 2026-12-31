@@ -117,3 +117,26 @@ func TestRefusesWhatIsUnclear(t *testing.T) {
 		})
 	}
 }
+
+// People add the AI and the queue to this file by hand, so a mistake must be easy to find.
+func TestSaysWhereTheMistakeIs(t *testing.T) {
+	for name, tc := range map[string]struct{ text, want string }{
+		"empty":              {"", "look at line 1: "},
+		"one line":           {`{"approvers": ["a"],}`, "look at line 1: "},
+		"comma is missing":   {"{\n  \"approvers\": [\"a\"]\n  \"ai\": {}\n}\n", "look at line 3 and at the end of the line before it: "},
+		"comma is too much":  {"{\n  \"approvers\": [\"a\"],\n}\n", "look at line 2 and at the end of the line before it: "},
+		"typing mistake":     {"{\n  \"approvers\": [\"a\"],\n  \"aprovers\": [\"b\"]\n}\n", "look at line 3: "},
+		"number with quotes": {"{\n  \"approvers\": [\"a\"],\n  \"ai\": {\n    \"monthly_budget\": \"5\"\n  }\n}\n", "look at line 4: "},
+		"Windows lines":      {"{\r\n  \"approvers\": [\"a\"]\r\n  \"ai\": {}\r\n}\r\n", "look at line 3 and at the end of the line before it: "},
+		"end is missing":     {"{\n  \"approvers\": [\"a\"]\n\n\n", "look at line 2 and at the end of the line before it: "},
+		"name twice":         {"{\n  \"approvers\": [\"a\"],\n  \"approvers\": [\"a\"]\n}\n", "look at line 3: "},
+	} {
+		if p, err := load(t, tc.text); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("%s: Load() = %+v, %v, want an error that starts with %q", name, p, err, tc.want)
+		}
+	}
+	// The form is right, so there is no line to name.
+	if _, err := load(t, `{"approvers": []}`); err == nil || strings.Contains(err.Error(), "line") {
+		t.Errorf("Load() = %v", err)
+	}
+}
