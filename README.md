@@ -70,8 +70,8 @@ The engine copies the issues and pull requests into its database and looks for c
 
 **Drafts.** Pit reads each issue that is new, edited or opened again after the first start, and shows its requirements as numbered clauses (`#12.1`, `#12.2`), with questions about what is missing. Nothing in a draft counts before an approver accepts it. There are two ways to get a draft:
 
-- You write the clauses yourself, as a list below a heading `Requirements` in the issue. The draft needs no AI. The list ends at the next text that is not part of it. If there is other text below the heading, the comment says so. At most 20 clauses with 300 characters each.
-- Otherwise the AI of your policy file reads the issue. Without an AI, the comment says so.
+- You write the clauses yourself, as a list below a heading `Requirements` in the issue. `Acceptance Criteria` works too, if there is no other heading `Requirements`. The draft needs no AI. The list ends at the next text that is not part of it. If there is other text below the heading, the comment says so. At most 20 clauses with 300 characters each.
+- Otherwise the AI of your policy file reads the issue. Without an AI, the comment says how to write the list. If Pit sees a mistake in the form of the text, it names the mistake.
 
 **Approval.** One issue describes one change. The way of its clauses:
 

@@ -59,7 +59,7 @@ func TestRefs(t *testing.T) {
 
 func TestSupersedesIsNoClause(t *testing.T) {
 	html := "<h2>Requirements</h2><ul><li>one<br>Supersedes: #1.2</li><li>Supersedes: #1.3</li><li>two</li></ul>"
-	if got, more := OwnClauses(html); strings.Join(got, "|") != "one|two" || more {
-		t.Fatalf("got %q, %v", got, more)
+	if got := ReadList(html); strings.Join(got.Clauses, "|") != "one|two" || got.More {
+		t.Fatalf("got %+v", got)
 	}
 }

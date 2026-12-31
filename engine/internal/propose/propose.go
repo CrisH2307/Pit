@@ -93,7 +93,7 @@ func Run(gh GitHub, db *store.Store, model AI, isApprover func(login string) boo
 		if err != nil {
 			return nil, err
 		}
-		own, _ := domain.OwnClauses(snap.HTML)
+		own := domain.OwnClauses(snap.HTML)
 		var again time.Duration
 		next := false
 		switch {
