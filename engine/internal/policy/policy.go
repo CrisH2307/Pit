@@ -90,7 +90,7 @@ func (p *Policy) check() error {
 	}
 	for _, a := range p.Approvers {
 		if !githubName.MatchString(a) {
-			return fmt.Errorf("approvers: %q is not a GitHub name. Write it without @", a)
+			return fmt.Errorf("approvers: %q is not a GitHub name. Write the name without @, and not an email address", a)
 		}
 		if a == placeholder {
 			return fmt.Errorf("approvers: replace %q with your own GitHub name", a)

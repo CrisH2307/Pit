@@ -151,6 +151,7 @@ type confirm struct {
 	Form             form
 	Target, Manifest string
 	Back             string
+	Approvers        []string
 }
 
 type finished struct{ Repo, Install string }
@@ -195,7 +196,7 @@ func show(w http.ResponseWriter, status int, v view) {
 func (s *setup) send(w http.ResponseWriter, r *http.Request) {
 	get := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
 	f := form{
-		Repo: get("repo"), Approvers: get("approvers"),
+		Repo: repoOf(get("repo")), Approvers: get("approvers"),
 		Organization: get("organization") != "", Private: get("private") != "", Readme: get("readme") != "", AI: get("ai") != "",
 		Address: get("address"), Model: get("model"), Answers: get("answers"), AIKey: get("ai_key"),
 		InputPrice: get("input_price"), OutputPrice: get("output_price"), Budget: get("budget"), MaxOutput: get("max_output"),
@@ -235,7 +236,25 @@ func (s *setup) send(w http.ResponseWriter, r *http.Request) {
 		target = s.github + "/organizations/" + url.PathEscape(f.owner()) + "/settings/apps/new?state=" + state
 	}
 	f.AIKey = ""
-	show(w, http.StatusOK, view{Confirm: &confirm{f, target, string(manifest), "/" + s.secret + "/"}})
+	show(w, http.StatusOK, view{Confirm: &confirm{f, target, string(manifest), "/" + s.secret + "/", f.names()}})
+}
+
+var (
+	repoAddress = regexp.MustCompile(`(?i)^(?:(?:https?://)?(?:www\.)?github\.com/|(?:ssh://)?git@github\.com[:/])([^/?#]+/[^/?#]+)/?(?:[?#].*)?$`)
+	noOwner     = []string{"apps", "marketplace", "organizations", "orgs", "settings", "sponsors", "topics", "users"} // other pages of GitHub
+)
+
+// repoOf also accepts the address of a repository, because people copy it from the browser or from git clone. It changes
+// nothing else, so the check refuses it.
+func repoOf(text string) string {
+	name := text
+	if m := repoAddress.FindStringSubmatch(text); m != nil {
+		if owner, _, _ := strings.Cut(m[1], "/"); slices.Contains(noOwner, strings.ToLower(owner)) {
+			return text
+		}
+		name = m[1]
+	}
+	return strings.TrimSuffix(name, ".git") // GitHub allows no name that ends with .git.
 }
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$`)
@@ -260,15 +279,21 @@ func (f form) manifest(back string) map[string]any {
 	}
 }
 
+// names returns the GitHub names of the approvers. People often write them with @, as in a comment.
+func (f form) names() []string {
+	names := strings.FieldsFunc(f.Approvers, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
+	for i := range names {
+		names[i] = strings.TrimPrefix(names[i], "@")
+	}
+	return names
+}
+
 // policy returns the text of the policy file. It checks the whole form, so that nothing fails after the App exists.
 func (f form) policy() ([]byte, error) {
 	if !repoName.MatchString(f.Repo) {
 		return nil, errors.New("The repository must look like owner/name.")
 	}
-	split := func(s string) []string {
-		return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
-	}
-	p := policy.Policy{Approvers: split(f.Approvers)}
+	p := policy.Policy{Approvers: f.names()}
 	if f.AI {
 		number := func(name, text string) (*float64, error) {
 			n, err := strconv.ParseFloat(text, 64)

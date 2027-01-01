@@ -239,9 +239,9 @@ func TestStrangersCannotUseThePage(t *testing.T) {
 func TestMistakesInTheForm(t *testing.T) {
 	p := start(t)
 	for want, change := range map[string][]string{
-		"must look like owner/name":  {"repo", "https://github.com/octo/shop"},
+		"must look like owner/name":  {"repo", "https://github.com/octo/shop/issues"},
 		"name at least one person":   {"approvers", " , "},
-		"is not a GitHub name":       {"approvers", "@octo"},
+		"not an email address":       {"approvers", "octo@example.com"},
 		"must start with https":      {"address", "http://example.com/v1"},
 		"The input price":            {"input_price", ""},
 		"The output price":           {"output_price", "-1"},
@@ -258,6 +258,44 @@ func TestMistakesInTheForm(t *testing.T) {
 	}
 	if p.state != "" {
 		t.Fatal("a wrong form counts")
+	}
+}
+
+// People copy these from the browser, from git clone or from a comment.
+func TestCopiedNames(t *testing.T) {
+	for _, repo := range []string{"octo/shop", "https://github.com/octo/shop", "https://github.com/octo/shop/", "https://github.com/octo/shop.git",
+		"http://www.github.com/octo/shop", "github.com/octo/shop", "git@github.com:octo/shop.git", "ssh://git@github.com/octo/shop.git",
+		"https://GitHub.com/octo/shop?tab=readme-ov-file#set-up", "octo/shop.git"} {
+		p := start(t)
+		_, state, manifest := p.send(filled("repo", repo, "approvers", "@octo, @hubot"))
+		if manifest["name"] != "pit-octo" {
+			t.Errorf("%s: name %q", repo, manifest["name"])
+		}
+		p.ask("GET", "/created?code=c&state="+state, nil, nil)
+		if got := p.read("setup.env"); !strings.Contains(got, "PIT_REPO=octo/shop\n") {
+			t.Errorf("%s: %s", repo, got)
+		}
+		if rules, err := policy.Load(filepath.Join(p.dir, "policy.json")); err != nil || !slices.Equal(rules.Approvers, []string{"octo", "hubot"}) {
+			t.Errorf("%s: policy %+v, %v", repo, rules, err)
+		}
+	}
+	p := start(t)
+	for _, repo := range []string{"https://example.com/octo/shop", "https://github.com/octo", "https://github.com/", "https://github.com.example.com/octo/shop",
+		"https://github.com/orgs/octo", "https://github.com/settings/apps", "https://intranet/shop", "https://www.octo/shop", "github.com/octo/shop/pulls"} {
+		if code, text := p.ask("POST", "/"+p.secret+"/", filled("repo", repo), nil); code != 400 || !strings.Contains(text, "must look like owner/name") {
+			t.Errorf("%s: status %d", repo, code)
+		}
+	}
+}
+
+// A real name with a space becomes two accounts of other people. The page shows them before the App exists.
+func TestPageShowsWhoMayApprove(t *testing.T) {
+	p := start(t)
+	_, text := p.ask("POST", "/"+p.secret+"/", filled("approvers", "Mona Lisa"), nil)
+	for _, name := range []string{"Mona", "Lisa"} {
+		if !strings.Contains(text, `<a href="https://github.com/`+name+`" target="_blank" rel="noreferrer">`+name+`</a>`) {
+			t.Errorf("no link for %s:\n%s", name, text)
+		}
 	}
 }
 
