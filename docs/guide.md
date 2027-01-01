@@ -77,7 +77,7 @@ The AI can also propose the first rules. Open an issue, for example "Our rules",
 
 ## How it works
 
-The engine copies the issues and pull requests into its database and looks for changes every minute. It keeps one comment on each issue and pull request that is new or changes after the first start. If there is an old comment by the same App, Pit updates that too. On an issue, it shows a draft of the requirements. On a pull request, it shows the linked requirement. Run only one Pit per repository: two of them with separate databases would overwrite each other's comment.
+The engine copies the issues and pull requests into its database and looks for changes every minute. It keeps one comment on each issue and pull request that is new or changes after the first start. If there is an old comment by the same App, Pit updates that too. On an issue, it shows a draft of the requirements. On an open pull request, it shows the approved rules of the linked issue. Run only one Pit per repository: two of them with separate databases would overwrite each other's comment.
 
 **Drafts.** Pit reads each issue that is new, edited or opened again after the first start, and shows its requirements as numbered clauses (`#12.1`, `#12.2`), with questions about what is missing. Nothing in a draft counts before an approver accepts it. There are two ways to get a draft:
 

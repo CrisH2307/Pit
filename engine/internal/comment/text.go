@@ -73,7 +73,8 @@ func Text(v View) string {
 	fmt.Fprintf(&b, "<!-- pit item=%d revision=%d -->\n", v.Number, v.Seq)
 	head := ""
 	if v.IsPR {
-		b.WriteString(pull(v) + queued(v.Queue))
+		q := queued(v.Queue)
+		b.WriteString(pull(v, 2*maxRules-len(q)) + q)
 		if v.HeadSHA != "" {
 			head = fmt.Sprintf(", head `%.7s`", v.HeadSHA)
 		}
@@ -243,7 +244,8 @@ func escape(text string) string {
 	return text
 }
 
-func pull(v View) string {
+// pull is the text about the links. Room is what is left for the rules, in bytes.
+func pull(v View, room int) string {
 	if len(v.Links) == 0 {
 		return "**Pit** is watching this pull request. It names no requirement. If there is an issue for it, add a line like `Requirement: #12` to the description."
 	}
@@ -262,6 +264,9 @@ func pull(v View) string {
 		}
 		inactive = inactive || l.Requirement == nil || !l.Requirement.Active
 	}
+	if v.State == domain.Open { // Otherwise each later change of a clause would change the comments of old pull requests.
+		text += accepted(v.Links, min(room, maxRules))
+	}
 	if v.State != domain.Merged || !inactive {
 		return text
 	}
@@ -271,6 +276,47 @@ func pull(v View) string {
 	}
 	return text + "\n\nThis pull request did not activate everything, because " + why +
 		". For something that exists now, an approver can add the word `baseline` to the approve command on the issue."
+}
+
+// maxRules leaves enough room in a comment for the rest. GitHub allows 65,536 characters.
+const maxRules = 20_000 // bytes
+
+// accepted shows the clauses that an approver accepted. A draft is not shown here, because anybody can write one.
+func accepted(links []store.Link, room int) string {
+	var b strings.Builder
+	more := 0
+	for _, l := range links {
+		r := l.Requirement
+		if r == nil || !r.Active && !(r.Approved && l.SameText) {
+			continue
+		}
+		add := func(label, text string) {
+			one := wrap(label, text)
+			if more > 0 || b.Len()+len(one) > room {
+				more++
+				return
+			}
+			b.WriteString(one)
+		}
+		for i, c := range r.Clauses {
+			if !slices.Contains(r.Retired, i+1) {
+				add(fmt.Sprintf("#%d.%d  ", l.Issue, i+1), c)
+			}
+		}
+		if !r.Active { // The old clause counts until the merge, and it can be in this list too.
+			for _, c := range r.Replaces {
+				add(fmt.Sprintf("Replaces %s after the merge: ", c), c.Text)
+			}
+		}
+	}
+	text := ""
+	if b.Len() > 0 {
+		text = "\n\nThe approved rules:\n\n" + fenced(b.String())
+	}
+	if more > 0 {
+		text += fmt.Sprintf("\n\nThere is no room here for %d more lines of rules. The issues show them.", more)
+	}
+	return text
 }
 
 // queued says if the pull request is in the queue, what it needs for that, or how it was merged.
