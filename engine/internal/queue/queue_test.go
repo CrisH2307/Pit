@@ -117,7 +117,7 @@ func start(t *testing.T, before ...string) *pit {
 			store.Check:       comment.Check,
 			store.Draft:       draft.Run(db, nil, isApprover),
 			store.Compare:     compare.Run(db, m, isApprover),
-			store.RunCommands: command.Run(gh, db, isApprover, commands),
+			store.RunCommands: command.Run(gh, db, isApprover, commands, log),
 			store.ReadFiles:   queue.ReadFiles(gh, db),
 		}},
 	}

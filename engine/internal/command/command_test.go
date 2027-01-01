@@ -1,8 +1,10 @@
 package command_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -78,7 +80,7 @@ func start(t *testing.T) *pit {
 		store.Refresh:     intake.Refresh(gh, db),
 		store.Comment:     comment.Write(gh, db, nil),
 		store.Check:       comment.Check,
-		store.RunCommands: command.Run(gh, db, rules.IsApprover, map[string]command.Func{"note": note}),
+		store.RunCommands: command.Run(gh, db, rules.IsApprover, map[string]command.Func{"note": note}, log),
 	}}
 	return p
 }
@@ -209,13 +211,36 @@ func TestAC26_OtherPeopleChangeNothing(t *testing.T) {
 	p.mustHaveNotes("x")
 }
 
+// An approver whose name is wrong in the policy file sees nothing on GitHub, so the log must say it.
+func TestLogNamesWhoIsNoApprover(t *testing.T) {
+	p := start(t)
+	var logs bytes.Buffer
+	p.runner.Handlers[store.RunCommands] = command.Run(p.gh, p.runner.Store, func(login string) bool { return login == "Boss" }, nil,
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	n := p.open()
+	p.fake.AddComment(n, "Boss", "/pit note x")
+	p.fake.AddComment(n, "stranger", "no command")
+	p.see()
+	if logs.Len() != 0 {
+		t.Fatalf("logs = %q, want none", logs.String())
+	}
+	p.fake.AddComment(n, "Bos", "/pit note secret\ntext")
+	p.see()
+	p.see()
+	got := logs.String()
+	if strings.Count(got, "\n") != 1 || !strings.Contains(got, "not in approvers") || !strings.Contains(got, fmt.Sprintf("person=Bos item=%d", n)) ||
+		strings.Contains(got, "secret") {
+		t.Fatalf("logs = %q, want one line with the name", got)
+	}
+}
+
 func TestAC26_ApproverIsCheckedWhenTheCommandRuns(t *testing.T) {
 	p := start(t)
 	n := p.open()
 	p.fake.AddComment(n, "Boss", "/pit note x")
 	p.poll(false)
 	// The person is no longer an approver when the job runs.
-	p.runner.Handlers[store.RunCommands] = command.Run(p.gh, p.runner.Store, func(string) bool { return false }, nil)
+	p.runner.Handlers[store.RunCommands] = command.Run(p.gh, p.runner.Store, func(string) bool { return false }, nil, slog.New(slog.DiscardHandler))
 	p.work()
 	if got := p.answer(n); strings.Contains(got, "Last command") {
 		t.Fatalf("the command ran: %q", got)
